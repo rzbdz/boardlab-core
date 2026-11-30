@@ -1530,7 +1530,8 @@ describe('stepping in on a board for one operation', () => {
 
   it('stops what boardd was doing for the holder, and refuses a run that must not be left halfway', async () => {
     const { svc } = coreLab()
-    const { lease } = await svc.locks.lock('com260', 'claude:s1', '复位看看')
+    const { lease } = await svc.locks.lock('com260', 'claude:s1', '复位看看', { queue: 'wait' })
+    if (!lease) throw new Error('no lease')
     // The agent's run under its lock: it ends when its signal aborts, as a backend that watches the signal does.
     let stopped: string | null = null
     const running = svc.kernel.doing(['com260'], 'reset', '复位中', 'claude:s1', (_line, signal) =>
@@ -1720,6 +1721,14 @@ describe('the bare distribution', () => {
     expect(cli.usage('reset')).toMatch(/reset <board>/)
     expect(cli.usage('flash')).toMatch(/flash <board> <链接\|文件> \[--flasher <工具>\][\s\S]*flash <board> --sdk <SDK>/)
     expect(cli.usage('nope')).toMatch(/没有这个命令或分组：nope/)
+    // --all leads with a word index, so a reader scans for the one command or flag it needs instead of reading it whole.
+    expect(all).toMatch(/\n\n索引：[^\n]*\n\n/)
+    expect(all.split('索引：')[1]!.split('\n')[0]).toMatch(/--json/)
+    // A name a group and a command share is both: `help sdk` lists the group and `boardlab sdk …`'s own lines.
+    const dist = createCli({ groups: [{ id: 'sdk', title: 'boardctrl', commands: [{ name: 'sdk', usage: ['sdk <操作> …\tSDK 操作'], run: () => {} }, { name: 'site', usage: ['site show\t站点'], run: () => {} }] }], catalog: [] })
+    expect(dist.usage('sdk')).toMatch(/boardctrl：\n[\s\S]*boardlab sdk …\n {2}sdk <操作>/)
+    // The same content as data, for a program: one group, its commands and their lines.
+    expect(dist.help('site')).toEqual({ groups: [{ id: 'sdk', title: 'boardctrl', summary: null, commands: [{ name: 'site', lines: [{ synopsis: 'site show', about: '站点' }] }] }] })
   })
 })
 

@@ -61,23 +61,28 @@ export function agentHolder(): string | null {
 
 /**
  * `boardlab help`: the everyday commands and one line per group; `help <group>` a group's commands, `help <command>`
- * one command, `help --all` everything.
+ * one command, `help --all` everything. `help --json` is the same content as data, for a program.
  */
 function usageOf(groups: CommandGroup[], topic?: string): string {
   const head = '用法：boardlab <命令> [参数] [--json] [--as <持有人>]（boards 是它的别名）'
-  if (topic === '--all' || topic === 'all') return `${head}\n\n${groups.map(group => [`${group.title}：`, ...linesOf(group)].join('\n')).join('\n\n')}\n\n${FOOT}`
+  // The words a reader may look for — command names, group ids, flags — as one list, so `--all` is scanned for the
+  // word it needs and then one group is read, never the whole text. `--json` carries the same list as data.
+  const index = groups.flatMap(group => group.commands.flatMap(command => [command.name, ...command.usage.flatMap(line => line.split('\t')[0]!.match(/--[a-z][a-z-]*/g) ?? [])]))
+  if (topic === '--all' || topic === 'all') return `${head}\n\n索引：${[...new Set([...groups.map(groupId), ...index, '--json', '--as', '--help'])].sort().join(' ')}\n\n${groups.map(group => [`${group.title}：`, ...linesOf(group)].join('\n')).join('\n\n')}\n\n${FOOT}`
+  // A name a group and a command share (`sdk`, `set`, `module`) is both: the group's own commands, then the command's
+  // lines. One command's lines alone used to hide `boardlab sdk help` behind `boardlab help sdk`.
   if (topic) {
     const [word, ...rest] = topic.split('\0')
     const group = groups.find(item => groupId(item) === word || item.title === word)
-    // help <group> <subcommand> is the command's help, not the group's one-line summary.
+    const command = groups.find(item => item.id === word)?.commands.find(item => item.name === rest[0])
+      ?? groups.flatMap(item => item.commands).find(item => item.name === word)
     if (rest.length) {
-      const command = group?.commands.find(item => item.name === rest[0])
       if (command && rest.length === 1) return linesOf({ title: '', commands: [command] }).join('\n')
       return `没有这个命令：${topic.replaceAll('\0', ' ')}\n\n${usageOf(groups)}`
     }
-    if (group) return `${group.title}：\n${linesOf(group).join('\n')}`
-    const command = groups.flatMap(item => item.commands).find(item => item.name === word)
-    if (command) return linesOf({ title: '', commands: [command] }).join('\n')
+    const own = command ? linesOf({ title: '', commands: [command] }).join('\n') : ''
+    if (group) return [`${group.title}：`, linesOf(group).join('\n'), ...(command ? ['', `boardlab ${word} …`, own] : [])].join('\n')
+    if (command) return own
     return `没有这个命令或分组：${topic}\n\n${usageOf(groups)}`
   }
   const everyday = [
@@ -87,6 +92,7 @@ function usageOf(groups: CommandGroup[], topic?: string): string {
     ['console <板子>', '串口终端（Ctrl-A Ctrl-X 退出）'],
     ['reset <板子> | fastboot <板子>', '复位、进下载模式（要拿锁）'],
     ['boot <板子> --sdk <SDK>', '用 SDK 的产物内存启动（--method download 刷机）'],
+    ['help <命令|分组>', '一条命令或一组的用法（--all 全部并带索引；--json 给程序）'],
   ]
   const width = 30
   const pad = (text: string) => `  ${text}${' '.repeat(Math.max(2, width - cells(text)))}`
@@ -94,6 +100,24 @@ function usageOf(groups: CommandGroup[], topic?: string): string {
     '全部命令，按分组（boardlab help <分组> 看这一组的用法）：',
     ...groups.map(group => `${pad(groupId(group))}${group.summary ?? group.title}：${group.commands.map(command => command.name).join(' ')}`),
     '', 'boardlab help <命令> 看一个命令；boardlab help --all 列出全部；boardlab version 看版本。', FOOT].join('\n')
+}
+
+/** The same help as data: `{ groups: [{ id, title, commands: [{ name, lines }] }] }`. */
+function helpData(groups: CommandGroup[], topic?: string) {
+  const lines = (commands: Command[]) => commands.map(command => ({
+    name: command.name,
+    lines: command.usage.map(line => { const [synopsis, about] = line.split('\t') as [string, string | undefined]; return { synopsis, about: about ?? null } }),
+  }))
+  const word = topic?.split('\0')[0]
+  if (!topic || topic === '--all' || topic === 'all') return { groups: groups.map(group => ({ id: groupId(group), title: group.title, summary: group.summary ?? null, commands: lines(group.commands) })) }
+  // A group by its id, or just the command named (`help --json flash` is that command's lines).
+  const grouped = groups.filter(group => groupId(group) === word || group.title === word)
+  if (grouped.length) return { groups: grouped.map(group => ({ id: groupId(group), title: group.title, summary: group.summary ?? null, commands: lines(group.commands) })) }
+  return {
+    groups: groups.flatMap(group => group.commands.some(command => command.name === word)
+      ? [{ id: groupId(group), title: group.title, summary: group.summary ?? null, commands: lines(group.commands.filter(command => command.name === word)) }]
+      : []),
+  }
 }
 
 interface Args { positional: string[], flags: Map<string, string | true> }
@@ -144,6 +168,8 @@ export interface Distribution {
 export interface Cli {
   main(argv: string[]): Promise<void>
   usage(topic?: string): string
+  /** The help as data (`boardlab help --json`), for a program. */
+  help(topic?: string): unknown
 }
 
 export function createCli(distribution: Distribution): Cli {
@@ -154,10 +180,12 @@ export function createCli(distribution: Distribution): Cli {
   // The groups as the CLI knows them now, and as a market's commands extend them once a boardd has said what it has.
   let present = groups
   const usage = (topic?: string) => usageOf(present, topic)
+  const help = (topic?: string) => helpData(present, topic)
   return {
     usage,
+    help,
     async main(argv: string[]) {
-      await run(argv, commands, usage, distribution, extended => {
+      await run(argv, commands, usage, help, distribution, extended => {
         present = extended.groups
         for (const command of extended.commands) commands.set(command.name, command.command)
       })
@@ -165,7 +193,7 @@ export function createCli(distribution: Distribution): Cli {
   }
 }
 
-async function run(argv: string[], COMMANDS: Map<string, Command>, usage: (topic?: string) => string, distribution: Distribution, extend?: (groups: { groups: CommandGroup[], commands: Array<{ name: string, command: Command }> }) => void) {
+async function run(argv: string[], COMMANDS: Map<string, Command>, usage: (topic?: string) => string, helpDataOf: (topic?: string) => unknown, distribution: Distribution, extend?: (groups: { groups: CommandGroup[], commands: Array<{ name: string, command: Command }> }) => void) {
   const { positional, flags } = parseArgs(argv)
   const [name, ...args] = positional
   const json = flags.has('json')
@@ -209,11 +237,12 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, usage: (topic
   // A remote boardd's lock tokens are kept with this user's configuration, not in a state directory.
   const tokens = new TokenStore(remote ? join(dirname(remoteConfigPath()), 'tokens.json') : join(stateDir, 'cli-tokens.json'))
   const help = name === 'help' || flags.has('help')
+  const asked = args.length ? args.join('\0') : flags.has('all') ? '--all' : undefined
 
   // A remote boardd may be newer than this CLI: its help, and any command this CLI does not know, come from it.
   if (remote && !process.env.BOARDS_PROXIED && (help || !command)) {
     try {
-      const result = await client.proxy(help ? ['help', ...(name === 'help' ? args : [name]), ...(flags.has('all') ? ['--all'] : [])] : forwarded(argv), json, write)
+      const result = await client.proxy(help ? ['help', ...(name === 'help' ? args : [name]), ...(flags.has('all') ? ['--all'] : []), ...(json ? ['--json'] : [])] : forwarded(argv), json, write)
       process.exitCode = result.code
       return
     } catch (error) {
@@ -233,7 +262,7 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, usage: (topic
       command = COMMANDS.get(name)
     }
   }
-  if (help) return console.log(name === 'help' ? usage(args.length ? args.join('\0') : flags.has('all') ? '--all' : undefined) : usage(name))
+  if (help) return console.log(json ? JSON.stringify(helpDataOf(asked), null, 2) : name === 'help' ? usage(asked) : usage(name))
   if (!command) throw new Error(`未知命令：${name}（boardlab help 看有哪些）`)
   // A command about boardd's own state (the module markets, the configuration it loads) changes the machine boardd is
   // on, so it runs there: this machine's state directory is another lab's, and reading it would answer for the wrong one.
