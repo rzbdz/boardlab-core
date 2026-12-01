@@ -455,7 +455,7 @@ export class BoardsClient {
   log(board: string, die?: string, lines = 200) { return this.call<{ lines: string[] }>('GET', `/api/log?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}&lines=${lines}`) }
   stage(board: string, firmware: string, die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/stage', { board, firmware, die, token }) }
   boot(board: string, files: string[], die?: string, token?: string | null) { return this.startRun('/api/boot', { board, files, die, token }) }
-  bootSdk(board: string, input: { sdk: string, method?: 'load' | 'download', variant?: string, brk?: string }, token?: string | null) { return this.startRun('/api/boot/sdk', { board, ...input, token }) }
+  bootSdk(board: string, input: { sdk: string, method?: 'load' | 'download', variant?: string, brk?: string, bootArgs?: string }, token?: string | null) { return this.startRun('/api/boot/sdk', { board, ...input, token }) }
   /** Where an SDK's recipe can stop early (empty when the backend has no break points). */
   breaks(board: string, sdk: string) { return this.call<{ load: string[], download: string[] }>('GET', `/api/boot/breaks?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`) }
   /** Agents waiting for a person to let go of a board. */

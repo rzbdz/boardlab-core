@@ -324,7 +324,11 @@ export interface PackageKinds { schemes: string[], suffixes: string[] }
 export interface RunReport { handle(handle: string): void }
 
 export interface BuildsCapability {
-  boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: 'load' | 'download', variant: string | null, brk?: string | null }, progress: (line: string) => void, signal?: AbortSignal, report?: RunReport): Promise<string>
+  /**
+   * A `bootArgs` string is the kernel command line for this boot alone, overriding what the recipe carries (a person
+   * adds `maxcpus=1` or a `dyndbg` term without editing the recipe). `brk` stops at a recipe break point.
+   */
+  boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: 'load' | 'download', variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: (line: string) => void, signal?: AbortSignal, report?: RunReport): Promise<string>
   /** Where an SDK's boot recipe can stop early (`breaker: NAME` in the recipe), for debugging one stage on its own. */
   breaks?(config: LabConfig, sdk: string): Promise<{ load: string[], download: string[] }>
   /**

@@ -215,7 +215,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     },
     { method: 'POST', path: '/api/boot/sdk', about: '用 SDK 的构建启动（load）或刷机（download）', handle: async ({ body, caller }) => {
         const name = board(body), method = body.method === 'download' ? 'download' : 'load'
-        return { output: await doing(name, 'boot', method === 'download' ? '刷机中' : '启动中', caller.holder, body, (signal, line, context) => lab.download.build(name, who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method, variant: optional(body.variant), brk: optional(body.brk) }, signal, line, context), true, 'build') }
+        return { output: await doing(name, 'boot', method === 'download' ? '刷机中' : '启动中', caller.holder, body, (signal, line, context) => lab.download.build(name, who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method, variant: optional(body.variant), brk: optional(body.brk), bootArgs: optional(body.bootArgs) }, signal, line, context), true, 'build') }
       },
     },
     {

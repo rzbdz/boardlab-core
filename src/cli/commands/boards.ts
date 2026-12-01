@@ -275,7 +275,7 @@ const commands: Command[] = [
   {
     name: 'boot',
     usage: [
-      'boot <board> --sdk <SDK> [--method load|download] [--variant V] [--break 名字]\t后端能取构建产物的板子用 SDK 的产物内存启动或刷机，板子所在主机自己去构建服务器取',
+      'boot <board> --sdk <SDK> [--method load|download] [--variant V] [--break 名字] [--boot-args 参数]\t后端能取构建产物的板子用 SDK 的产物内存启动或刷机，板子所在主机自己去构建服务器取；--boot-args 只改这一次的内核命令行（例如 maxcpus=1 dyndbg=...），不动 recipe',
       'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> fsbl u-boot-opensbi <Image.itb>',
       '（boot、flash：Ctrl-C 只是不再跟着看，操作在 boardd 里继续，用 boardlab cancel <board> 停下它；--cancel-on-interrupt 让 Ctrl-C 直接取消；boardd 中途重启时操作不丢，命令行会重新连上并跟到它结束，按它的结果退出）',
     ],
@@ -399,7 +399,7 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
   if (flag('sdk') || command === 'flash') {
     const method = command === 'flash' || flag('method') === 'download' ? 'download' : 'load'
     if (!json) console.error(`${board}：${method === 'download' ? '刷机' : '内存启动'} ${flag('sdk')}，板子所在主机自己从构建服务器取产物…`)
-    const result = await client.bootSdk(board, { sdk: flag('sdk')!, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}) }, token())
+    const result = await client.bootSdk(board, { sdk: flag('sdk')!, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token())
     return out(result, () => console.log(result.output))
   }
   const files = args.slice(1)
