@@ -17,7 +17,7 @@
     "build": "node scripts/check-architecture.mjs && node scripts/build.mjs",
     "check": "node scripts/check-architecture.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest run"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

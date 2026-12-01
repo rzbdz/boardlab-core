@@ -91,11 +91,18 @@ export function workerEnv(base: NodeJS.ProcessEnv, others: Array<{ isDead(): boo
  * release; set it empty to run workers with only the supervisor's flags. A flag already given is not repeated.
  */
 export const RISCV64_WORKER_FLAGS = ['--single-threaded', '--no-sparkplug', '--no-maglev']
+/**
+ * A flag every worker gets: node's SQLite is experimental, and a worker that did not reach the entry's own shebang
+ * (forked by the supervisor, it runs the built file, not the shell wrapper) would print its warning on every start.
+ * Only that class is hidden, so a real warning still shows.
+ */
+export const WORKER_BASE_FLAGS = ['--disable-warning=ExperimentalWarning']
 
 export function workerExecArgv(arch: string = process.arch, env: NodeJS.ProcessEnv = process.env, execArgv: string[] = process.execArgv): string[] {
   const override = env.BOARDLAB_WORKER_NODE_FLAGS
   const wanted = override !== undefined ? override.split(/\s+/).filter(Boolean) : arch === 'riscv64' ? RISCV64_WORKER_FLAGS : []
-  return [...execArgv, ...wanted.filter((flag, index) => !execArgv.includes(flag) && wanted.indexOf(flag) === index)]
+  const all = [...WORKER_BASE_FLAGS, ...wanted]
+  return [...execArgv, ...all.filter((flag, index) => !execArgv.includes(flag) && all.indexOf(flag) === index)]
 }
 
 

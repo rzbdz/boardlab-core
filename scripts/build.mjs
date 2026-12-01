@@ -25,9 +25,9 @@ await mkdir(out, { recursive: true })
 // entry so it shares its chunks with the CLI: a module's `new BoardError(...)` is the class boardd itself checks.
 await build({ entryPoints: { cli, client: join(core, 'src/shared/client.ts'), sdk: join(core, 'src/sdk.ts') }, outdir: out, bundle: true, splitting: true, format: 'esm', platform: 'node', target: 'node24', sourcemap: true, banner: {
   // CommonJS dependencies bundled into ES modules still call require(): give every file one.
-  // `--no-warnings`: node's SQLite is experimental and every run would print its warning before anything else a
-  // person or a program asked for. The program says what it needs to; nothing is hidden that a user acts on.
-  js: "#!/usr/bin/env -S node --no-warnings\nimport { createRequire as __boardlabCreateRequire } from 'node:module'; const require = __boardlabCreateRequire(import.meta.url);",
+  // `--disable-warning=ExperimentalWarning`: node's SQLite is experimental and every run would print its warning
+  // before anything else a person or a program asked for. Only that class is hidden; a real warning still shows.
+  js: "#!/usr/bin/env -S node --disable-warning=ExperimentalWarning\nimport { createRequire as __boardlabCreateRequire } from 'node:module'; const require = __boardlabCreateRequire(import.meta.url);",
 } })
 // The browser SDK the page imports for a market module's part of it: what a module's `ui` file imports as `boardlab/ui`.
 if (browserSdk && existsSync(resolve(browserSdk))) {
