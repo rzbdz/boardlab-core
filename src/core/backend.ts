@@ -325,8 +325,9 @@ export interface RunReport { handle(handle: string): void }
 
 export interface BuildsCapability {
   /**
-   * A `bootArgs` string is the kernel command line for this boot alone, overriding what the recipe carries (a person
-   * adds `maxcpus=1` or a `dyndbg` term without editing the recipe). `brk` stops at a recipe break point.
+   * A `bootArgs` string is the kernel command line for this boot alone, overriding what the backend's boot method
+   * carries by default (a person adds `maxcpus=1` or a `dyndbg` term without editing the SDK's configuration).
+   * `brk` stops the boot at a break point.
    */
   boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: 'load' | 'download', variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: (line: string) => void, signal?: AbortSignal, report?: RunReport): Promise<string>
   /** Where an SDK's boot recipe can stop early (`breaker: NAME` in the recipe), for debugging one stage on its own. */

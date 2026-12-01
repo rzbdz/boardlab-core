@@ -258,7 +258,7 @@ describe('a module from a market', () => {
       'const loaded = await import(pathToFileURL(process.env.ENTRY).href)',
       'console.log(JSON.stringify(loaded.default.setup()))',
     ].join('\n'))
-    const out = execFileSync(process.execPath, ['--no-warnings', script], { env: { ...process.env, SDK, ENTRY: join(synced.dir, 'probe/module.js') }, encoding: 'utf8' })
+    const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', script], { env: { ...process.env, SDK, ENTRY: join(synced.dir, 'probe/module.js') }, encoding: 'utf8' })
     expect(JSON.parse(out.trim().split('\n').at(-1)!)).toEqual({ caught: true, sdk: 1, text: 'ok' })
   })
 

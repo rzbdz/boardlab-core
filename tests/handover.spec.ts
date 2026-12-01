@@ -62,7 +62,7 @@ beforeAll(async () => {
   state = join(root, 'state'); mkdirSync(state)
   a = release('rev-a'); b = release('rev-b')
   port = await freePort()
-  supervisor = spawn(process.execPath, ['--no-warnings', join(a, 'dist/cli.js'), 'serve', '--supervisor', '--port', String(port), '--state-dir', state, '--no-ui', '--modules', 'ticker'],
+  supervisor = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(a, 'dist/cli.js'), 'serve', '--supervisor', '--port', String(port), '--state-dir', state, '--no-ui', '--modules', 'ticker'],
     { env: { ...process.env, BOARDLAB_WORKER_NODE_FLAGS: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
   supervisor.stdout!.on('data', chunk => { log += chunk })
   supervisor.stderr!.on('data', chunk => { log += chunk })

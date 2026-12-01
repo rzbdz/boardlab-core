@@ -684,6 +684,8 @@ describe('remote labs', () => {
     // A run-scoped boot args and break point reach the backend's build object (feedback #42).
     expect(await svc.download.build('lab1-sub0-0', claude, { sdk: 'sdk-a', brk: 'edk2', bootArgs: 'maxcpus=1' })).toBe('job boot-7 succeeded in 41s')
     expect(lab.boots.at(-1)).toEqual({ device: 'sub0-0', sdk: 'sdk-a', method: 'load', variant: null, brk: 'edk2', bootArgs: 'maxcpus=1', lease: null })
+    // The history says what made this boot different from the same SDK's usual one.
+    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'boot', detail: 'sdk-a 内存启动 停在 edk2 参数 maxcpus=1' })
     await expect(svc.download.build('com260', { holder: 'user:alice' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 

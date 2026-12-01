@@ -171,7 +171,9 @@ export class Download {
     const method = input.method ?? 'load'
     const known = this.lab.backends.builds(board)
     if (known.length && !known.includes(input.sdk)) throw new BoardError('invalid', `${board} 不能跑 SDK ${input.sdk}（可以：${known.join('、')}）`)
-    const detail = `${input.sdk} ${method === 'download' ? '刷机' : '内存启动'}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}`
+    // What a person reading the history needs to tell this boot from the same SDK's usual one.
+    const args = input.bootArgs?.trim()
+    const detail = `${input.sdk} ${method === 'download' ? '刷机' : '内存启动'}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}${args ? ` 参数 ${args.length > 60 ? `${args.slice(0, 57)}…` : args}` : ''}`
     try {
       const output = await builds.boot(route.config, route.target, { sdk: input.sdk, method, variant: input.variant ?? null, brk: input.brk ?? null, bootArgs: input.bootArgs ?? null }, this.follow(board, line), signal, report)
       this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, true)

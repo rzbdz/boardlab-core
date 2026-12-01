@@ -1,6 +1,6 @@
 /** Commands on boards, whatever backend they are on: the list, locks, the relay, consoles, loading and the inventory. */
 import { resolve } from 'node:path'
-import type { PackageRequest } from '../../shared/client.ts'
+import { BoardsApiError, type PackageRequest } from '../../shared/client.ts'
 import type { Board, FlashPlan, State } from '../../shared/types.ts'
 import { following, parseDuration, type CliPresentation, type Command, type CommandGroup } from '../command.ts'
 import { pickConsole, streamConsole } from '../console.ts'
@@ -290,7 +290,7 @@ const commands: Command[] = [
   {
     name: 'boot',
     usage: [
-      'boot <board> --sdk <SDK> [--method load|download] [--variant V] [--break 名字] [--boot-args 参数]\t后端能取构建产物的板子用 SDK 的产物内存启动或刷机，板子所在主机自己去构建服务器取；--boot-args 只改这一次的内核命令行（例如 maxcpus=1 dyndbg=...），不动 recipe',
+      'boot <board> --sdk <SDK> [--method load|download] [--variant V] [--break 名字]\t后端能取构建产物的板子用 SDK 的产物内存启动或刷机，板子所在主机自己去构建服务器取',
       'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> fsbl u-boot-opensbi <Image.itb>',
       '（boot、flash：Ctrl-C 只是不再跟着看，操作在 boardd 里继续，用 boardlab cancel <board> 停下它；--cancel-on-interrupt 让 Ctrl-C 直接取消；boardd 中途重启时操作不丢，命令行会重新连上并跟到它结束，按它的结果退出）',
     ],
@@ -305,6 +305,7 @@ const commands: Command[] = [
       'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的，或 plan 里 presets 的一个：--preset <名字>）；--reset 刷完复位，从刚写的系统启动',
       'flash <board> <包> --preset <名字>\t按后端给出的选择刷：例如 NOR 启动只刷 NOR 上那套，eMMC/SD 只刷块设备那套（boardlab flash <board> <包> --plan 列出 presets）',
       'flash <board> --sdk <SDK> [--variant V]\t用 SDK 的产物刷机，同 boot --sdk <SDK> --method download',
+      'boot|flash <board> --sdk <SDK> --boot-args <参数>\t只改这一次启动的内核命令行（例如 maxcpus=1 \'dyndbg=… …\'），不改 SDK 的启动配置；值以 - 开头时写成 --boot-args=<参数>',
     ],
     run: context => boot(context, 'flash'),
   },
@@ -317,9 +318,11 @@ const commands: Command[] = [
       // A slot (`lab/h1/s1`, `slot:5`) is named to `cancel` as it was to `lock`, but the token `lock` stored is under the
       // board's own name (that command resolves the slot first). Resolve it here too, or the holder's own cancel looks
       // tokenless and is refused as someone else's board.
+      // `<board>.<die>` names a chip of a board whose token is the board's: resolve the board, not the chip.
       let key = target
       if (!target.startsWith('lab:')) {
-        try { key = (await client.board(target)).board.name } catch { /* unknown name: cancel says so itself */ }
+        try { key = (await client.board(target.split('.', 1)[0]!)).board.name }
+        catch (error) { if (!(error instanceof BoardsApiError && (error.status === 404 || error.status === 400))) throw error }
       }
       const result = await client.cancel(target, target.startsWith('lab:') ? null : token(key))
       out(result, () => console.log(result.message))
