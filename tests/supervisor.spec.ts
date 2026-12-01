@@ -7,13 +7,18 @@ import { superviseWorker } from '../src/server/worker.ts'
 
 describe('supervisor workers', () => {
   it('start without the unstable V8 tiers on riscv64 only, and take their flags from BOARDLAB_WORKER_NODE_FLAGS when set', () => {
-    expect(workerExecArgv('riscv64', {}, [])).toEqual(['--single-threaded', '--no-sparkplug', '--no-maglev'])
+    // Every worker also gets the experimental-warning flag, so its SQLite use does not print a warning on each start.
+    const base = '--disable-warning=ExperimentalWarning'
+    expect(workerExecArgv('riscv64', {}, [])).toEqual([base, '--single-threaded', '--no-sparkplug', '--no-maglev'])
     // The supervisor's own flags (the unit's --no-sparkplug) are kept and not repeated.
-    expect(workerExecArgv('riscv64', {}, ['--no-sparkplug'])).toEqual(['--no-sparkplug', '--single-threaded', '--no-maglev'])
-    expect(workerExecArgv('x64', {}, ['--inspect'])).toEqual(['--inspect'])
-    expect(workerExecArgv('riscv64', { BOARDLAB_WORKER_NODE_FLAGS: '--no-opt  --no-opt' }, [])).toEqual(['--no-opt'])
-    expect(workerExecArgv('riscv64', { BOARDLAB_WORKER_NODE_FLAGS: '' }, ['--no-sparkplug'])).toEqual(['--no-sparkplug'])
-    expect(workerExecArgv('x64', { BOARDLAB_WORKER_NODE_FLAGS: '--no-maglev' }, [])).toEqual(['--no-maglev'])
+    expect(workerExecArgv('riscv64', {}, ['--no-sparkplug'])).toEqual(['--no-sparkplug', base, '--single-threaded', '--no-maglev'])
+    expect(workerExecArgv('x64', {}, ['--inspect'])).toEqual(['--inspect', base])
+    expect(workerExecArgv('riscv64', { BOARDLAB_WORKER_NODE_FLAGS: '--no-opt  --no-opt' }, [])).toEqual([base, '--no-opt'])
+    // An empty override still keeps the base flag: it is not one of the machine's, it is what a worker always needs.
+    expect(workerExecArgv('riscv64', { BOARDLAB_WORKER_NODE_FLAGS: '' }, ['--no-sparkplug'])).toEqual(['--no-sparkplug', base])
+    expect(workerExecArgv('x64', { BOARDLAB_WORKER_NODE_FLAGS: '--no-maglev' }, [])).toEqual([base, '--no-maglev'])
+    // The base flag is not repeated when the supervisor already carries it.
+    expect(workerExecArgv('x64', {}, [base])).toEqual([base])
   })
 
   it('are marked as sharing the database when another worker is still alive, so only a first start restores it', () => {
