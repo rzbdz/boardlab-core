@@ -9,6 +9,9 @@ import type { BoardLab } from './lab.ts'
 import { BOARD_NAME, str, type Row } from './text.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 
+/** The longest note boardd keeps: one line a person reads wherever the board is listed. */
+const NOTE_MAX = 500
+
 /** What a view is told about a board besides its record: the backend it is on. */
 export interface BoardRecord { backend: string, device: string | null }
 export type BoardView = (board: Board, record: BoardRecord) => void
@@ -157,7 +160,13 @@ export class Boards {
   update(actor: string, name: string, patch: { notes?: string | null, slot?: number | null, product?: string | null, soc?: string | null }) {
     if (this.get(name).lab && patch.slot !== undefined) throw new BoardError('invalid', `${name} 在实验室里，没有控制槽位`)
     const db = this.lab.kernel.db
-    if (patch.notes !== undefined) db.prepare('UPDATE boards SET notes=? WHERE name=?').run(patch.notes, name)
+    // A note is what a person wrote on the board: boardd keeps it trimmed, empty as none, and short enough to read
+    // wherever a board is listed (every writer gets the same rule; the page and the CLI need not repeat it).
+    if (patch.notes !== undefined) {
+      const notes = patch.notes === null ? null : patch.notes.trim().slice(0, NOTE_MAX) || null
+      patch = { ...patch, notes }
+      db.prepare('UPDATE boards SET notes=? WHERE name=?').run(notes, name)
+    }
     if (patch.slot !== undefined) {
       try { db.prepare('UPDATE boards SET slot=? WHERE name=?').run(patch.slot, name) }
       catch { throw new BoardError('conflict', `槽位 ${patch.slot} 已有别的板子`) }
@@ -169,7 +178,11 @@ export class Boards {
       db.prepare('UPDATE boards SET product=?, soc=?, product_manual=? WHERE name=?').run(product, soc, product ? 1 : 0, name)
       this.rememberModel(product)
     }
-    this.lab.kernel.record(actor, name, 'edit', JSON.stringify(patch), true)
+    // A note has its own action: it is what the board says about itself, not a field among others. A field that came
+    // along as `undefined` (`/api/board` always sends `slot`) was not set, and is no edit either.
+    if (patch.notes !== undefined) this.lab.kernel.record(actor, name, 'note', patch.notes ?? '清掉了', true)
+    const others = Object.fromEntries(Object.entries(patch).filter(([key, value]) => key !== 'notes' && value !== undefined))
+    if (Object.keys(others).length) this.lab.kernel.record(actor, name, 'edit', JSON.stringify(others), true)
     this.lab.kernel.changed(name)
   }
 
