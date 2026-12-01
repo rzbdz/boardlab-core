@@ -658,12 +658,12 @@ describe('remote labs', () => {
   it('boots or flashes a lab board with an SDK, the lab fetching the build, under the lock', async () => {
     class SdkLab extends FakeLab {
       boots: unknown[] = []
-      async bootSdk(_config: LabConfig, device: string, sdk: { sdk: string, method: string, variant: string | null }, lease: string | null, progress: (line: string) => void) {
+      async bootSdk(_config: LabConfig, device: string, sdk: { sdk: string, method: string, variant: string | null, brk?: string | null, bootArgs?: string | null }, lease: string | null, progress: (line: string) => void) {
         progress('[   0.0s] boot k3-a with sdk-a [load]: 10 steps')
         this.boots.push({ device, ...sdk, lease })
         return 'job boot-7 succeeded in 41s'
       }
-      builds = { boot: (config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null }, progress: (line: string) => void) => this.bootSdk(config, target.device, build, target.lease, progress) }
+      builds = { boot: (config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: (line: string) => void) => this.bootSdk(config, target.device, build, target.lease, progress) }
     }
     const lab = new SdkLab()
     lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-a'] }))
@@ -677,10 +677,13 @@ describe('remote labs', () => {
     const seen: Array<string | null> = []
     svc.events.on('event', () => seen.push(svc.boards.get('lab1-sub0-0').lab!.progress))
     expect(await svc.download.build('lab1-sub0-0', claude, { sdk: 'sdk-a', method: 'download' })).toBe('job boot-7 succeeded in 41s')
-    expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'sdk-a', method: 'download', variant: null, brk: null, lease: null }])
+    expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'sdk-a', method: 'download', variant: null, brk: null, bootArgs: null, lease: null }])
     expect(seen).toContain('boot k3-a with sdk-a [load]: 10 steps')
     expect(svc.boards.get('lab1-sub0-0').lab?.progress).toBeNull()
     expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'sdk-a 刷机', ok: true })
+    // A run-scoped boot args and break point reach the backend's build object (feedback #42).
+    expect(await svc.download.build('lab1-sub0-0', claude, { sdk: 'sdk-a', brk: 'edk2', bootArgs: 'maxcpus=1' })).toBe('job boot-7 succeeded in 41s')
+    expect(lab.boots.at(-1)).toEqual({ device: 'sub0-0', sdk: 'sdk-a', method: 'load', variant: null, brk: 'edk2', bootArgs: 'maxcpus=1', lease: null })
     await expect(svc.download.build('com260', { holder: 'user:alice' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
@@ -2081,6 +2084,19 @@ describe('CLI arguments', () => {
     const boot = parseArgs(['boot', 'k1', '--cancel-on-interrupt', 'fsbl', 'uboot'])
     expect(boot.positional).toEqual(['boot', 'k1', 'fsbl', 'uboot'])
     expect(boot.flags.get('cancel-on-interrupt')).toBe(true)
+  })
+
+  it('never takes a following --flag as a value, so an unknown flag cannot swallow the one after it', () => {
+    // A mistyped or unknown switch (`--no-build` here) used to take the next token even when it was another flag,
+    // dropping `--break edk2` with it: the board booted through instead of stopping at the break point.
+    const boot = parseArgs(['boot', 'CoM260-GPIO/s3', '--sdk', 'k2-acpi', '--no-build', '--break', 'edk2'])
+    expect(boot.flags.get('break')).toBe('edk2')
+    expect(boot.flags.get('sdk')).toBe('k2-acpi')
+    expect(boot.flags.get('no-build')).toBe(true)
+    expect(boot.positional).toEqual(['boot', 'CoM260-GPIO/s3'])
+    // A value that itself looks like a negative number is still a value, not a flag.
+    const lines = parseArgs(['logs', 'b1', '--line', '-5'])
+    expect(lines.flags.get('line')).toBe('-5')
   })
 })
 

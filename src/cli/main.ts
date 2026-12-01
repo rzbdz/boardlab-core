@@ -150,8 +150,13 @@ export function parseArgs(argv: string[]): Args {
     const [name, inline] = arg.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
     // `lock --wait` is a switch; `send --wait <pattern>` takes the pattern.
     const isSwitch = booleans.has(name) && !(name === 'wait' && positional[0] === 'send')
+    // A following `--flag` is another option, never this one's value: taking it (an unknown `--no-build` used to) would
+    // swallow the flag after it, and a command then quietly ran without it (`boot ... --break edk2` booted through).
+    // A bare `-5` stays a value, so a negative count still parses.
+    const next = argv[i + 1]
+    const takesValue = !isSwitch && i + 1 < argv.length && !(next!.startsWith('--') || (next!.length > 1 && /^-\D/.test(next!)))
     if (inline !== undefined) flags.set(name, inline)
-    else if (isSwitch || i + 1 >= argv.length) flags.set(name, true)
+    else if (!takesValue) flags.set(name, true)
     else flags.set(name, argv[++i]!)
   }
   return { positional, flags }
