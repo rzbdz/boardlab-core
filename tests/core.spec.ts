@@ -1736,6 +1736,43 @@ describe('a CLI against a boardd whose markets bring commands', () => {
   })
 })
 
+describe('a board\'s note', () => {
+  it('is kept trimmed and short, shows on the board\'s own line, and its history says what was written', async () => {
+    const { svc } = coreLab()
+    const socketPath = join(dir, 'boardd.sock')
+    const running = await serve(svc, { port: 0, socketPath, uiDir: null })
+    const printed: string[] = []
+    const log = console.log
+    console.log = (text: string) => printed.push(text)
+    try {
+      const cli = (...argv: string[]) => main([...argv, '--state-dir', dir, '--as', 'user:alice'])
+      await cli('note', 'com260', '  对照用的板子  ')
+      // The default line carries it: `list` and `show` both say it once, however a distribution presents the line.
+      printed.length = 0
+      await cli('list')
+      expect(printed.filter(line => line.includes('com260')).join('\n')).toMatch(/对照用的板子/)
+      printed.length = 0
+      await cli('show', 'com260')
+      expect(printed.filter(line => line.includes('com260') && line.includes('对照用的板子'))).toHaveLength(1)
+      expect(printed.join('\n')).toMatch(/note 对照用的板子/)
+      expect(printed.join('\n')).not.toMatch(/edit/)
+      // One line, short enough to read wherever a board is listed; `--clear` is no note.
+      await cli('note', 'com260', 'x'.repeat(600))
+      expect(svc.boards.get('com260').notes).toHaveLength(500)
+      await cli('note', 'com260', '--clear')
+      expect(svc.boards.get('com260').notes).toBeNull()
+      expect(svc.boards.detail('com260').actions[0]).toMatchObject({ kind: 'note', detail: '清掉了' })
+      printed.length = 0
+      await cli('show', 'com260')
+      expect(printed.join('\n')).not.toMatch(/「/)
+      // A slot or a model changed in the same patch is still an edit of its own.
+      await svc.boards.update('user:bob', 'com260', { notes: '换了个串口', slot: 2 })
+      const kinds = svc.boards.detail('com260').actions.slice(0, 2).map(action => action.kind)
+      expect(kinds).toEqual(['edit', 'note'])
+    } finally { console.log = log; await running.close() }
+  })
+})
+
 describe('the bare distribution', () => {
   it('has the core\'s commands and no module\'s', () => {
     const cli = createCli({ groups: [], catalog: [] })

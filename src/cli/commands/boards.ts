@@ -22,7 +22,10 @@ function leaseText(board: Board) {
 export function printBoards(boards: Board[]) {
   for (const board of boards) {
     const place = presentation.current.boardPlace?.(board) ?? (board.slot === null ? '  -' : `[${board.slot}]`)
-    const details = presentation.current.boardDetails?.(board) ?? ''
+    // The core's own line: what someone wrote on the board (`boardlab note`) rides on it, one line, so the list and
+    // `show` both show it once. A distribution that supplies its own details replaces the line whole (and with it the note).
+    const own = board.notes ? `  「${board.notes.replace(/\s+/g, ' ').trim()}」` : ''
+    const details = presentation.current.boardDetails?.(board) ?? own
     console.log(`${place} ${board.name}  ${board.product ?? '型号未知'}${details}  ${leaseText(board)}`)
     for (const chip of board.chips) {
       const detail = presentation.current.chipDetails?.(board, chip) ?? `串口 ${chip.serialPath ?? '-'}  下载口 ${chip.downloadUsbPath ?? '-'}${chip.usbId ? ` (${chip.usbId})` : ''}`
@@ -48,8 +51,8 @@ const commands: Command[] = [
     async run({ client, out, target }) {
       const detail = await client.board(target().board)
       out(detail, () => {
+        // The board's line carries its note (the default line does too); a block below would say it twice.
         printBoards([detail.board])
-        if (detail.board.notes) console.log(`\n备注：\n${detail.board.notes}`)
         console.log('\n最近操作：')
         for (const action of detail.actions.slice(0, 15)) console.log(`  ${action.at}  ${action.actor}  ${action.kind}${action.detail ? ` ${action.detail}` : ''}${action.ok ? '' : `  失败：${action.message}`}`)
       })
