@@ -22,6 +22,7 @@ class Waiting implements Backend {
   kind = '测试'
   cancels: Backend['cancels'] = ['boot', 'reset']
   cancel?: Backend['cancel']
+  inventory?: Backend['inventory']
   boots: Array<{ signal: AbortSignal | undefined }> = []
   resets = 0
   relay: Backend['relay'] = {
@@ -164,6 +165,36 @@ describe('cancelling an operation', () => {
       // The client sees the operation's code: the CLI exits 4 for it, as boardctrl does.
       expect(failed).toMatchObject({ code: 'cancelled', message: expect.stringMatching(/^已取消/) })
     } finally { Object.assign(console, quiet); await running.close() }
+  })
+
+  it('cancels a board the CLI locked by its slot reference, whose token is kept under the board name', async () => {
+    // A lab exports a board into a slot: it gets a slot reference (`h1/s1`, `lab1/h1/s1`) but resolves to its own name
+    // (`lab1-k3-deb1`). `lock <slot>` resolves before storing the token, under the board name; `cancel <slot>` must
+    // resolve the same way, or the holder's own cancel looks tokenless and is refused as someone else's board. With the
+    // token found, a cancel on a board nothing runs on answers that there is nothing to stop.
+    const backend = new Waiting()
+    backend.inventory = { verify: async () => 'ok', devices: async () => [{ name: 'k3-deb1', slot: 'h1/s1', model: 'k3', online: true, serialPort: 'h1:s1', serialConnected: true, downloadUsbPath: '1-2.1', ip: null }] }
+    const svc = new BoardLab({
+      db: openDatabase(join(dir, 'lab.sqlite')), sleep: async () => {}, firmwareDir: join(dir, 'firmware'), filesDir: join(dir, 'files'),
+      modules: [
+        { id: 'test-here', title: '测试', setup: core => core.backends.register('local', backend, { configurable: false, isDefault: true }) },
+        { id: 'test-labs', title: '测试实验室', setup: core => core.backends.register('lab1', backend) },
+      ],
+    })
+    await svc.backends.configure('user:alice', 'lab1', { enabled: true, url: 'http://lab.test/x', username: 'admin', password: 'p', devices: '' })
+    await svc.backends.sync('lab1')
+    expect(svc.boards.resolve('h1/s1')).toBe('lab1-k3-deb1')
+    expect(svc.boards.get('lab1-k3-deb1').slotRef).toBe('lab1/h1/s1')
+    const running = await serve(svc, { port: 44000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    try {
+      // The token the lock stored is under the resolved board name, not the slot reference it was asked by.
+      await main(['lock', 'h1/s1', '--for', '启动', '--state-dir', dir, '--as', 'claude:cli'])
+      expect(Object.keys(JSON.parse(readFileSync(join(dir, 'cli-tokens.json'), 'utf8')))).toContain('claude:cli lab1-k3-deb1')
+      // The holder cancels by the same reference: found, so it reaches "nothing to cancel", not "someone else's board".
+      await expect(main(['cancel', 'h1/s1', '--state-dir', dir, '--as', 'claude:cli'])).rejects.toThrow(/没有在做什么/)
+      // Without the token it is still refused: somebody else (here, a different holder) cannot cancel it.
+      await expect(main(['cancel', 'h1/s1', '--state-dir', dir, '--as', 'claude:other'])).rejects.toThrow(/正被 claude:cli/)
+    } finally { await running.close() }
   })
 
   it('keeps the backend lease while a run outlives its lock, and says when the backend refused to stop it', async () => {

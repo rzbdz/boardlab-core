@@ -299,7 +299,14 @@ const commands: Command[] = [
     async run({ client, args, out, token }) {
       const target = args[0]
       if (!target) throw new Error('缺少要取消的板子或实验室：boardlab cancel <board|lab:实验室>')
-      const result = await client.cancel(target, target.startsWith('lab:') ? null : token(target))
+      // A slot (`lab/h1/s1`, `slot:5`) is named to `cancel` as it was to `lock`, but the token `lock` stored is under the
+      // board's own name (that command resolves the slot first). Resolve it here too, or the holder's own cancel looks
+      // tokenless and is refused as someone else's board.
+      let key = target
+      if (!target.startsWith('lab:')) {
+        try { key = (await client.board(target)).board.name } catch { /* unknown name: cancel says so itself */ }
+      }
+      const result = await client.cancel(target, target.startsWith('lab:') ? null : token(key))
       out(result, () => console.log(result.message))
     },
   },
