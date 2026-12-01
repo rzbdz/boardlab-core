@@ -175,6 +175,21 @@ const commands: Command[] = [
     },
   },
   {
+    name: 'note', usage: ['note <board> [<备注>]\t记下这块板子现在在做什么，比如「对照用的板子」（--clear 清掉；不带备注就显示现在的）'],
+    async run({ client, args, flags, out, target }) {
+      const { board } = target()
+      const clear = flags.has('clear')
+      const notes = args.slice(1).join(' ').trim()
+      if (!clear && !notes) {
+        const detail = await client.board(board)
+        out({ board, notes: detail.board.notes }, () => console.log(detail.board.notes ? `${board} 的备注：\n${detail.board.notes}` : `${board} 还没有备注`))
+        return
+      }
+      await client.setNotes(board, clear ? null : notes)
+      out({ board, notes: clear ? null : notes }, () => console.log(clear ? `${board} 的备注清掉了` : `${board} 的备注：${notes}`))
+    },
+  },
+  {
     name: 'models', noBoard: true, usage: ['models\t列出人们填过的型号，最近用的在前'],
     async run({ client, out }) {
       const result = await client.models()

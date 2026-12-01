@@ -520,6 +520,8 @@ export class BoardsClient {
   models() { return this.call<{ models: string[] }>('GET', '/api/models') }
   /** Set or clear a board's model; a set one is remembered for the dropdown. */
   setModel(board: string, product: string | null) { return this.call<{ ok: true }>('POST', '/api/board', { name: board, product }) }
+  /** Set what a board is being used for right now, or clear it with null. Only people read it. */
+  setNotes(board: string, notes: string | null) { return this.call<{ ok: true }>('POST', '/api/board', { name: board, notes }) }
   labSlots(id: string, fresh = true) { return this.call<LabPorts>('GET', `/api/labs/slots?id=${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`) }
   removeBoard(name: string) { return this.call<{ ok: true }>('POST', '/api/boards/remove', { name }) }
   exportToml() { return this.call<string>('GET', '/api/export.toml') }
