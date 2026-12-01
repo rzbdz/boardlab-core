@@ -2082,6 +2082,19 @@ describe('CLI arguments', () => {
     expect(boot.positional).toEqual(['boot', 'k1', 'fsbl', 'uboot'])
     expect(boot.flags.get('cancel-on-interrupt')).toBe(true)
   })
+
+  it('never takes a following --flag as a value, so an unknown flag cannot swallow the one after it', () => {
+    // A mistyped or unknown switch (`--no-build` here) used to take the next token even when it was another flag,
+    // dropping `--break edk2` with it: the board booted through instead of stopping at the break point.
+    const boot = parseArgs(['boot', 'CoM260-GPIO/s3', '--sdk', 'k2-acpi', '--no-build', '--break', 'edk2'])
+    expect(boot.flags.get('break')).toBe('edk2')
+    expect(boot.flags.get('sdk')).toBe('k2-acpi')
+    expect(boot.flags.get('no-build')).toBe(true)
+    expect(boot.positional).toEqual(['boot', 'CoM260-GPIO/s3'])
+    // A value that itself looks like a negative number is still a value, not a flag.
+    const lines = parseArgs(['logs', 'b1', '--line', '-5'])
+    expect(lines.flags.get('line')).toBe('-5')
+  })
 })
 
   it('records a lock that was refused, with who asked and why not', async () => {
