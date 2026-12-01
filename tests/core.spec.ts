@@ -1704,6 +1704,36 @@ describe('boardd configuration', () => {
   })
 })
 
+describe('a CLI against a boardd whose markets bring commands', () => {
+  it('lists its own groups beside the market\'s, so the overview keeps the commands this build has', async () => {
+    // A boardd whose markets bring two commands: one under a heading of its own, and one named like a built-in. The
+    // CLI learns them, and lists them on top of its own groups: never instead of them.
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'market-help.sqlite')) })
+    const socketPath = join(dir, 'boardd.sock')
+    const running = await serve(lab, {
+      port: 44000 + Math.floor(Math.random() * 400), socketPath, uiDir: null,
+      marketCommands: async () => [
+        { name: 'remote-tool', usage: ['remote-tool\t在市场那边跑'], group: { id: 'remote', title: '远端' } },
+        { name: 'lock', usage: ['lock\t市场说这是它的'], group: { id: 'remote', title: '远端' } },
+      ],
+    })
+    const printed: string[] = []
+    const log = console.log
+    console.log = (text: string) => printed.push(text)
+    try {
+      await main(['help', '--state-dir', dir, '--as', 'user:alice'])
+      const overview = printed.join('\n')
+      expect(overview).toMatch(/^ {2}remote +远端：remote-tool/m)
+      expect(overview).toMatch(/^ {2}boards +锁、复位、串口、启动、日志：list show lock/m)
+      // A built-in command keeps this build's own lines, whatever a market offers under that name.
+      printed.length = 0
+      await main(['help', 'lock', '--state-dir', dir, '--as', 'user:alice'])
+      expect(printed.join('\n')).toMatch(/lock <board> --for <用途>/)
+      expect(printed.join('\n')).not.toMatch(/市场说这是它的/)
+    } finally { console.log = log; await running.close() }
+  })
+})
+
 describe('the bare distribution', () => {
   it('has the core\'s commands and no module\'s', () => {
     const cli = createCli({ groups: [], catalog: [] })

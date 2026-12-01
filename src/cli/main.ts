@@ -190,15 +190,16 @@ export function createCli(distribution: Distribution): Cli {
     usage,
     help,
     async main(argv: string[]) {
-      await run(argv, commands, usage, help, distribution, extended => {
+      await run(argv, commands, () => present, usage, help, distribution, extended => {
         present = extended.groups
-        for (const command of extended.commands) commands.set(command.name, command.command)
+        // Every group's commands, the ones this build has included: a market's command runs, a built-in one is kept.
+        for (const group of extended.groups) for (const command of group.commands) if (!commands.has(command.name)) commands.set(command.name, command)
       })
     },
   }
 }
 
-async function run(argv: string[], COMMANDS: Map<string, Command>, usage: (topic?: string) => string, helpDataOf: (topic?: string) => unknown, distribution: Distribution, extend?: (groups: { groups: CommandGroup[], commands: Array<{ name: string, command: Command }> }) => void) {
+async function run(argv: string[], COMMANDS: Map<string, Command>, present: () => CommandGroup[], usage: (topic?: string) => string, helpDataOf: (topic?: string) => unknown, distribution: Distribution, extend?: (groups: { groups: CommandGroup[], commands: Array<{ name: string, command: Command }> }) => void) {
   const { positional, flags } = parseArgs(argv)
   const [name, ...args] = positional
   const json = flags.has('json')
@@ -261,8 +262,8 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, usage: (topic
   if (extend && (help || !command)) {
     const offered = await marketCommands(client)
     if (offered.length) {
-      const groups = withMarketCommands([], offered, () => client)
-      extend({ groups, commands: groups.flatMap(group => group.commands.map(item => ({ name: item.name, command: item }))) })
+      // On top of this build's own groups, so `boardlab help` keeps listing them beside the market's.
+      extend({ groups: withMarketCommands(present(), offered, () => client), commands: [] })
       // The command asked for may be the one this boardd just offered (`boardlab boardctrl …`).
       command = COMMANDS.get(name)
     }
