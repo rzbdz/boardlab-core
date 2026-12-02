@@ -47,7 +47,7 @@ const commands: Command[] = [
     async run({ client, out }) { const state = await client.state(); out(state, () => printState(state)) },
   },
   {
-    name: 'show', usage: ['show <board>\t详情、最近的操作和锁记录'],
+    name: 'show', usage: ['show <board>\t详情、最近的操作和锁记录（history 看更早的，按启动、刷机筛）'],
     async run({ client, out, target }) {
       const detail = await client.board(target().board)
       out(detail, () => {
@@ -279,6 +279,31 @@ const commands: Command[] = [
         for (const found of result.marks ?? []) console.log(`${String(found.line).padStart(width)}  ${(title.get(found.id) ?? found.id).padEnd(11)} ${found.text}`)
         if (!result.marks?.length) console.error('日志里没有认得的启动行')
         else if (result.marksTruncated) console.error(`太多了，只列了前 ${result.marks.length} 个`)
+      })
+    },
+  },
+  {
+    name: 'history', usage: ['history <board> [--kind boot|flash] [--limit N]\t这块板子最近做过什么：谁、什么时候、做了什么（启动、刷机、复位、锁…），失败和原因也在；--kind flash 只看刷过什么（镜像链接、SDK、分区），--kind boot 只看启动'],
+    async run({ client, flag, out, target }) {
+      const { board } = target()
+      const limit = Number(flag('limit') ?? 0)
+      if (flag('limit') !== undefined && !(Number.isInteger(limit) && limit > 0)) throw new Error('--limit 要是正整数')
+      const kind = flag('kind')
+      const known = ['boot', 'flash']
+      const kinds = kind ? kind.split(',').map(item => item.trim()).filter(Boolean) : []
+      // An unknown kind is a typo, not "nothing happened": say so instead of printing "no records".
+      if (kinds.some(item => !known.includes(item)) || (kind && !kinds.length)) throw new Error(`--kind 给 ${known.join('、')} 或两者用逗号分开：${kind}`)
+      // Older boardd: the board's own detail already carries its actions, so a newer CLI still works there.
+      const detail = await client.board(board)
+      const actions = kinds.length ? detail.actions.filter(action => kinds.includes(action.kind)) : detail.actions
+      const shown = limit ? actions.slice(0, limit) : actions
+      out({ board, actions: shown }, () => {
+        if (!shown.length) { console.error(`${board} 还没有记录${kind ? `（${kind}）` : ''}`); return }
+        for (const action of shown) {
+          const detail = action.detail ? ` ${action.detail}` : ''
+          console.log(`${action.at}  ${action.actor}  ${action.kind}${detail}${action.ok ? '' : `  失败：${action.message ?? ''}`}`)
+        }
+        console.error(`${shown.length} 条${detail.actions.length > shown.length ? `，共 ${detail.actions.length} 条（--limit 看更多）` : ''}`)
       })
     },
   },

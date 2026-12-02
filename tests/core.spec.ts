@@ -1773,6 +1773,63 @@ describe('a board\'s note', () => {
   })
 })
 
+describe('a board\'s history', () => {
+  it('says who flashed or booted it, with what, and how it went; --kind and --limit narrow it', async () => {
+    class HistoryLab extends FakeLab {
+      builds = {
+        boot: async (_config: LabConfig, _target: BoardTarget, build: { sdk: string, method: string, variant: string | null }) => build.method === 'download' ? `flashed ${build.sdk}` : `booted ${build.sdk}`,
+        flash: async () => 'flashed the package',
+      }
+    }
+    const lab = new HistoryLab()
+    lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-a'] }))
+    const { svc } = labService(lab)
+    await enable(svc)
+    const board = 'lab1-sub0-0'
+    const { token } = await svc.locks.lock(board, 'claude:s1', '刷机')
+    await svc.download.build(board, { holder: 'claude:s1', token }, { sdk: 'sdk-a', method: 'download' })
+    await svc.download.build(board, { holder: 'claude:s1', token }, { sdk: 'sdk-a' })
+    // A link is recorded without its query (a signed URL's token), as the same flash a person can recognise.
+    // A backend that cannot flash a package here still refuses it, so the record is made by the core's own call path.
+    lab.builds.flash = async () => 'flashed the package'
+    await call(svc, '/api/flash/package', 'claude:s1', { board, token, url: 'https://images.test/k1/image.zip?X-Amz-Signature=secret' })
+    const socketPath = join(dir, 'boardd.sock')
+    const running = await serve(svc, { port: 0, socketPath, uiDir: null })
+    const printed: string[] = []
+    const log = console.log
+    console.log = (text: string) => printed.push(text)
+    try {
+      const cli = (...argv: string[]) => main([...argv, '--state-dir', dir, '--as', 'claude:s1'])
+      printed.length = 0
+      await cli('history', board)
+      expect(printed.join('\n')).toMatch(/  flash sdk-a 刷机/)
+      expect(printed.join('\n')).toMatch(/  boot sdk-a 内存启动/)
+      expect(printed.join('\n')).toMatch(/  flash 刷机包 https:\/\/images\.test\/k1\/image\.zip/)
+      expect(printed.join('\n')).not.toMatch(/secret/)
+      // flash only: the boot is not in it
+      printed.length = 0
+      await cli('history', board, '--kind', 'flash')
+      expect(printed.join('\n')).toMatch(/sdk-a 刷机/)
+      expect(printed.join('\n')).not.toMatch(/内存启动/)
+      // one line, newest first
+      printed.length = 0
+      await cli('history', board, '--kind', 'flash', '--limit', '1')
+      expect(printed.filter(line => /  flash /.test(line))).toHaveLength(1)
+      expect(printed.join('\n')).toMatch(/image\.zip/)
+      // the same as data
+      printed.length = 0
+      await cli('history', board, '--kind', 'flash', '--limit', '1', '--json')
+      const parsed = JSON.parse(printed.join('')) as { board: string, actions: Array<{ kind: string }> }
+      expect(parsed.board).toBe(board)
+      expect(parsed.actions).toHaveLength(1)
+      expect(parsed.actions[0]!.kind).toBe('flash')
+      await expect(cli('history', board, '--limit', '0')).rejects.toThrow(/--limit/)
+      // an unknown kind is a typo, not "nothing happened"
+      await expect(cli('history', board, '--kind', 'flsh')).rejects.toThrow(/--kind/)
+    } finally { console.log = log; await running.close() }
+  })
+})
+
 describe('the bare distribution', () => {
   it('has the core\'s commands and no module\'s', () => {
     const cli = createCli({ groups: [], catalog: [] })
