@@ -64,18 +64,16 @@ export function agentHolder(): string | null {
  * Why this holder cannot act here, or null when it can. Inside an agent the holder is forced to that agent's own
  * session (`claude:<session>`): a name of another session, another tool or the person would put that agent's locks and
  * history on somebody else — and a lock it holds under a name it will not use again is one it cannot recognise. A
- * person in their own shell keeps today's rule (`--as` and BOARDS_HOLDER as they like). `readOnly` commands are only
- * warned about: a person inspecting from inside an agent is not acting on a board.
+ * person in their own shell keeps today's rule (`--as` and BOARDS_HOLDER as they like). `readOnly` commands (a person
+ * inspecting from inside an agent) are not refused: what they go on to act under is said as a warning instead.
  */
 export function holderProblem(holder: string, explicit: boolean, readOnly = false): string | null {
   const identity = agentIdentity()
   if (!identity) return null
-  const expected = `${identity.kind}:${identity.session}`
-  if (holder === expected) return null
+  if (holder === `${identity.kind}:${identity.session}` || readOnly) return null
   const why = explicit
-    ? `在 ${identity.kind} 里只能用 ${expected}；${holder} 是别的会话、别的工具或人的名字`
+    ? `在 ${identity.kind} 里只能用 ${identity.kind}:${identity.session}；${holder} 是别的会话、别的工具或人的名字`
     : `在 ${identity.kind} 里没有读到会话 id，${holder} 不是这个会话的名字（${identityHint()}）`
-  if (readOnly) return null
   return `${why}。锁、队列和历史都记在持有人名下，换一个名字就认不出自己拿着的锁；在 agent 自己的终端里重跑这条命令`
 }
 
@@ -256,8 +254,12 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   // would keep a working command from running.
   const chosen = flag('as')
   const holder = chosen ?? process.env.BOARDS_HOLDER ?? defaultHolder(transport.person)
-  const problem = chosen === undefined || process.env.BOARDS_PROXIED ? null : holderProblem(chosen, true, READ_ONLY.has(name))
-  if (problem) throw new Error(problem)
+  if (chosen !== undefined && !process.env.BOARDS_PROXIED) {
+    const problem = holderProblem(chosen, true, READ_ONLY.has(name))
+    if (problem) throw new Error(problem)
+    // A read-only command goes ahead under the name asked for; it says whose locks and history that name is if it acts.
+    if (READ_ONLY.has(name) && holderProblem(chosen, true)) console.error(`boardlab：这条只读命令以 ${chosen} 运行；要操作板子，用的必须是 ${agentHolder()}。`)
+  }
   const client = new BoardsClient(transport, holder)
   // Run by boardd for a client: the run takes the id that client chose, so it can follow it by that id.
   client.nextRun = process.env.BOARDS_RUN || null

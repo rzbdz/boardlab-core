@@ -197,6 +197,8 @@ describe('holders', () => {
       expect(holderProblem('user:alice', true)).toMatch(/只能用 claude:abc-123/)
       // Reading — status, list, show — stays open to a person inspecting from inside an agent.
       expect(holderProblem('agent:c', true, true)).toBeNull()
+      // ...but it is never silent about it: the name a read-only command is not allowed to act under is still reported.
+      expect(holderProblem('agent:c', true)).toMatch(/只能用 claude:abc-123/)
     } finally {
       for (const key of keys) { const value = saved.get(key); if (value === undefined) delete process.env[key]; else process.env[key] = value }
     }
