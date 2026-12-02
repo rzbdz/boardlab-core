@@ -226,6 +226,8 @@ export interface Action {
   detail: string | null
   ok: boolean
   message: string | null
+  /** The action's own payload (a flash's package, say), for a client to re-open what it was; null when it has none. */
+  data?: Record<string, unknown> | null
 }
 
 /** A firmware file boardd can load: one a release ships in firmware/, or one a module brings. */

@@ -95,7 +95,10 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         return shown
       },
     },
-    { method: 'GET', path: '/api/history', about: '最近的操作和锁', handle: () => lab.history() },
+    {
+      method: 'GET', path: '/api/history', about: '最近的操作和锁（kind 只看一种；limit 多少条）',
+      handle: ({ query }) => lab.history(Math.min(Math.max(Number(query.get('limit') ?? 200) || 200, 1), 2000), query.get('kind')),
+    },
     { method: 'GET', path: '/api/export.toml', about: '手工和扫描登记的板子，TOML', handle: () => new TextReply(lab.boards.exportToml()) },
     {
       method: 'GET', path: '/api/events', about: '事件流：变化、锁的交接、要人操作', handle: () => new EventStream((emit, _end, signal) => {

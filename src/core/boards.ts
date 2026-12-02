@@ -30,8 +30,15 @@ const toChip = (row: Row): Chip => ({
 })
 export const toAction = (row: Row): Action => ({
   id: Number(row.id), at: String(row.at), actor: String(row.actor), board: str(row.board), kind: String(row.kind),
-  detail: str(row.detail), ok: row.ok === 1, message: str(row.message),
+  detail: str(row.detail), ok: row.ok === 1, message: str(row.message), data: obj(row.data),
 })
+
+/** A JSON column as the object it holds, null for an empty one or one this version cannot read. */
+const obj = (value: unknown): Record<string, unknown> | null => {
+  if (typeof value !== 'string' || !value) return null
+  try { const got: unknown = JSON.parse(value); return got && typeof got === 'object' && !Array.isArray(got) ? got as Record<string, unknown> : null }
+  catch { return null }
+}
 
 export class Boards {
   private readonly views: BoardView[] = []
@@ -115,7 +122,12 @@ export class Boards {
     }
   }
 
-  actions(limit: number): Action[] { return this.lab.kernel.db.prepare('SELECT * FROM actions ORDER BY id DESC LIMIT ?').all(limit).map(toAction) }
+  /** What happened, newest first; `kind` narrows it to one kind (a flash's history, say). */
+  actions(limit: number, kind?: string | null): Action[] {
+    const db = this.lab.kernel.db
+    return (kind ? db.prepare('SELECT * FROM actions WHERE kind=? ORDER BY id DESC LIMIT ?').all(kind, limit)
+      : db.prepare('SELECT * FROM actions ORDER BY id DESC LIMIT ?').all(limit)).map(toAction)
+  }
   leases(limit: number): Lease[] { return this.lab.locks.recent(limit) }
 
   /** Register a board by hand; its chips' serial ports and download ports are whatever the person states. */

@@ -426,6 +426,11 @@ export class BoardsClient {
   /** The boards an image of a market could be flashed onto, the caller's and free ones first. */
   marketTargets(market: string, path: string) { return this.call<MarketTarget[]>('GET', `/api/markets/${encodeURIComponent(market)}/targets?path=${encodeURIComponent(path)}`) }
   board(name: string) { return this.call<BoardDetail>('GET', `/api/board?name=${encodeURIComponent(name)}`) }
+  /** Recent actions and leases; `kind` keeps one kind of action (a flash's history, say). */
+  history(limit = 200, kind?: string | null) {
+    const query = new URLSearchParams({ limit: String(limit), ...(kind ? { kind } : {}) })
+    return this.call<History>('GET', `/api/history?${query}`)
+  }
   lock(board: string, purpose: string, queue: 'none' | 'join' | 'wait' = 'none', signal?: AbortSignal) { return this.call<LockResult>('POST', '/api/lock', { board, purpose, queue }, signal) }
   unqueue(board: string) { return this.call<{ ok: true }>('POST', '/api/unqueue', { board }) }
   unlock(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/unlock', { board, token }) }

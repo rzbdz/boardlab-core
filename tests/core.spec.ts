@@ -139,22 +139,64 @@ function shipFirmware(purpose: string, content: string, soc = 'test-soc') {
   return join(firmwareDir, `${purpose}.bin`)
 }
 
+/** A codex home with an installation id, for the tests that need one. */
+const holderFixture = (id = 'codex-install-1') => {
+  const made = mkdtempSync(join(tmpdir(), 'boardlab-codex-'))
+  writeFileSync(join(made, 'installation_id'), `${id}\n`)
+  return made
+}
+
 describe('holders', () => {
-  it('acts as the agent it runs in unless told otherwise, never as the person at the machine', () => {
-    const keys = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'AI_AGENT'] as const
+  it('acts as the agent session it runs in, never as the person at the machine', () => {
+    const keys = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'AI_AGENT', 'CODEX_SESSION_ID', 'CODEX_HOME', 'COPILOT_SESSION_ID'] as const
     const saved = new Map(keys.map(key => [key, process.env[key]]))
     try {
       for (const key of keys) delete process.env[key]
+      process.env.CODEX_HOME = join(holderFixture(), 'none')
       expect(defaultHolder('alice')).toBe('user:alice')
       expect(agentHolder()).toBeNull()
-      process.env.AI_AGENT = 'opencode_1-2_agent'
-      expect(defaultHolder('alice')).toBe('agent:opencode_1-2_agent')
+      // The old, versioned AI_AGENT is not an identity: its value changed with every tool upgrade.
+      process.env.AI_AGENT = 'claude-code_2-1-322_agent'
+      expect(defaultHolder('alice')).toBe('user:alice')
       process.env.CLAUDECODE = '1'; process.env.CLAUDE_CODE_SESSION_ID = 'abc-123'
       expect(defaultHolder('alice')).toBe('claude:abc-123')
       expect(agentHolder()).toBe('claude:abc-123')
-      // A session id that cannot be a holder's name falls back rather than making an invalid one.
+      // An id that cannot be a holder's name is no identity at all, not a made-up one.
       process.env.CLAUDE_CODE_SESSION_ID = 'a b'
-      expect(defaultHolder('alice')).toBe('agent:opencode_1-2_agent')
+      expect(defaultHolder('alice')).toBe('user:alice')
+      process.env.CLAUDECODE = '0'
+      process.env.CODEX_SESSION_ID = 'codex-session-1'
+      expect(defaultHolder('alice')).toBe('codex:codex-session-1')
+      // A codex without the session variable falls back to its own installation id: one stable name on this machine.
+      delete process.env.CODEX_SESSION_ID
+      process.env.CODEX_HOME = holderFixture()
+      expect(defaultHolder('alice')).toBe('codex:codex-install-1')
+      process.env.CODEX_HOME = join(holderFixture(), 'none')
+      process.env.COPILOT_SESSION_ID = 'copilot-session-1'
+      expect(defaultHolder('alice')).toBe('copilot:copilot-session-1')
+    } finally {
+      for (const key of keys) { const value = saved.get(key); if (value === undefined) delete process.env[key]; else process.env[key] = value }
+    }
+  })
+
+  it('refuses a --as that is not the agent session it runs in, and never an environment around it', async () => {
+    const { holderProblem } = await import('../src/cli/main.ts')
+    const keys = ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'CODEX_HOME', 'COPILOT_SESSION_ID'] as const
+    const saved = new Map(keys.map(key => [key, process.env[key]]))
+    try {
+      for (const key of keys) delete process.env[key]
+      process.env.CODEX_HOME = join(holderFixture(), 'none')
+      // A person in their own shell: any name they choose, as before.
+      expect(holderProblem('user:alice', true)).toBeNull()
+      expect(holderProblem('agent:c', true)).toBeNull()
+      process.env.CLAUDECODE = '1'; process.env.CLAUDE_CODE_SESSION_ID = 'abc-123'
+      expect(holderProblem('claude:abc-123', true)).toBeNull()
+      // `--as agent:c` inside an agent was how a lock got a name the session could not use again.
+      expect(holderProblem('agent:c', true)).toMatch(/只能用 claude:abc-123/)
+      expect(holderProblem('claude:other', true)).toMatch(/别的会话/)
+      expect(holderProblem('user:alice', true)).toMatch(/只能用 claude:abc-123/)
+      // Reading — status, list, show — stays open to a person inspecting from inside an agent.
+      expect(holderProblem('agent:c', true, true)).toBeNull()
     } finally {
       for (const key of keys) { const value = saved.get(key); if (value === undefined) delete process.env[key]; else process.env[key] = value }
     }
@@ -1823,6 +1865,8 @@ describe('a board\'s history', () => {
       expect(parsed.board).toBe(board)
       expect(parsed.actions).toHaveLength(1)
       expect(parsed.actions[0]!.kind).toBe('flash')
+      // The package a client flashes again is the record's own data: the link as the log names it, without a signed query.
+      expect((parsed.actions[0] as unknown as { data: unknown }).data).toEqual({ package: { url: 'https://images.test/k1/image.zip' } })
       await expect(cli('history', board, '--limit', '0')).rejects.toThrow(/--limit/)
       // an unknown kind is a typo, not "nothing happened"
       await expect(cli('history', board, '--kind', 'flsh')).rejects.toThrow(/--kind/)

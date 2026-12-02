@@ -243,9 +243,12 @@ export class Kernel {
   changed(board: string | null) { this.emit({ type: 'changed', board }) }
 
   /** Every action anyone takes is logged with who, on what, and how it went. */
-  record(actor: string, board: string | null, kind: string, detail: string | null, ok: boolean, message: string | null = null) {
-    this.db.prepare('INSERT INTO actions(at, actor, board, kind, detail, ok, message) VALUES(?,?,?,?,?,?,?)')
-      .run(this.iso(), actor, board, kind, detail, ok ? 1 : 0, message)
+  /** Write down what happened. `data` is the action's own payload (a flash's package, say), for a client to re-open it
+   * from; `detail` stays the text a person reads. */
+  record(actor: string, board: string | null, kind: string, detail: string | null, ok: boolean, message: string | null = null,
+         data: Record<string, unknown> | null = null) {
+    this.db.prepare('INSERT INTO actions(at, actor, board, kind, detail, ok, message, data) VALUES(?,?,?,?,?,?,?,?)')
+      .run(this.iso(), actor, board, kind, detail, ok ? 1 : 0, message, data ? JSON.stringify(data) : null)
   }
 
   /** Record an undo with the module being set up now, if any (`BoardLab` sets this to its loader). */

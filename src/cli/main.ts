@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { BoardsApiError, BoardsClient, defaultStateDir, defaultTransport, remoteConfigPath, socketPathFor, unixTransport } from '../shared/client.ts'
 import type { CatalogEntry } from '../server/catalog.ts'
 import { splitTarget, TokenStore, write, type Command, type CommandContext, type CommandGroup } from './command.ts'
+import { agentIdentity, identityHint } from '../shared/agents.ts'
 import { boardCommands, presentBoards } from './commands/boards.ts'
 import { debugCommands } from './commands/debug.ts'
 import { imageCommands } from './commands/images.ts'
@@ -38,25 +39,44 @@ function linesOf(group: CommandGroup): string[] {
   }))
 }
 const groupId = (group: CommandGroup) => group.id ?? group.commands[0]?.name ?? group.title
-const FOOT = '持有人默认是运行它的 agent 自己（claude:<会话> 或 agent:<工具>），否则是本机用户 user:$USER；--as 或 BOARDS_HOLDER 覆盖。'
+const FOOT = '持有人默认是运行它的 agent 自己（claude:<会话 id>、codex:<id>、copilot:<id>），否则是本机用户 user:$USER；人可以用 --as 或 BOARDS_HOLDER 覆盖，agent 只能用自己的会话。'
+/** Commands that only read: a holder another name uses gets a warning, not the refusal an action gets. */
+const READ_ONLY = new Set(['status', 'list', 'show', 'log', 'logs', 'images', 'firmware', 'help', 'version', 'guidance', 'feedback'])
 
 /**
  * The holder commands act as when neither `--as` nor BOARDS_HOLDER says: the agent this process runs in, else the
  * person at the machine. An agent must never show up as the person: its locks, history and feedback would be theirs.
  */
 export function defaultHolder(person?: string): string {
-  const session = process.env.CLAUDE_CODE_SESSION_ID
-  if (process.env.CLAUDECODE === '1' && session && /^[^\s]{1,120}$/.test(session)) return `claude:${session}`
-  // Other agents set AI_AGENT (for example `claude-code_2-1-322_agent`): a name of its own, not the person's.
-  const agent = process.env.AI_AGENT?.trim().split(/\s+/)[0]
-  if (agent && /^[A-Za-z0-9_.-]{1,60}$/.test(agent)) return `agent:${agent}`
+  // The agent's own session id is its name: the same across resume and compaction, and never the person's. An agent
+  // that does not say which session it is in gets no name here (see `holderProblem`), not a made-up one.
+  const identity = agentIdentity()
+  if (identity) return `${identity.kind}:${identity.session}`
   return `user:${person ?? process.env.USER ?? 'unknown'}`
 }
 
 /** The agent holder this process should use, when it runs inside an agent (else null). */
 export function agentHolder(): string | null {
-  const holder = defaultHolder('-')
-  return holder.startsWith('user:') ? null : holder
+  return agentIdentity()?.kind ? defaultHolder('-') : null
+}
+
+/**
+ * Why this holder cannot act here, or null when it can. Inside an agent the holder is forced to that agent's own
+ * session (`claude:<session>`): a name of another session, another tool or the person would put that agent's locks and
+ * history on somebody else — and a lock it holds under a name it will not use again is one it cannot recognise. A
+ * person in their own shell keeps today's rule (`--as` and BOARDS_HOLDER as they like). `readOnly` commands are only
+ * warned about: a person inspecting from inside an agent is not acting on a board.
+ */
+export function holderProblem(holder: string, explicit: boolean, readOnly = false): string | null {
+  const identity = agentIdentity()
+  if (!identity) return null
+  const expected = `${identity.kind}:${identity.session}`
+  if (holder === expected) return null
+  const why = explicit
+    ? `在 ${identity.kind} 里只能用 ${expected}；${holder} 是别的会话、别的工具或人的名字`
+    : `在 ${identity.kind} 里没有读到会话 id，${holder} 不是这个会话的名字（${identityHint()}）`
+  if (readOnly) return null
+  return `${why}。锁、队列和历史都记在持有人名下，换一个名字就认不出自己拿着的锁；在 agent 自己的终端里重跑这条命令`
 }
 
 /**
@@ -230,11 +250,14 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   // Run by boardd for a client (BOARDS_PROXIED): always against that boardd's own socket.
   const transport = flag('state-dir') || process.env.BOARDS_PROXIED ? unixTransport(socketPathFor(stateDir)) : defaultTransport(socketPathFor(stateDir))
   // Through a remote boardd you are the person it knows you as (your login there); inside an agent you are that agent.
-  const holder = flag('as') ?? process.env.BOARDS_HOLDER ?? defaultHolder(transport.person)
-  const agent = agentHolder()
-  if (agent && holder.startsWith('user:')) {
-    console.error(`boardlab：以 ${holder} 的身份操作：锁、队列、历史和反馈会记在人名下。agent 要用自己的身份，例如 --as ${agent} 或 export BOARDS_HOLDER=<你的工具>:<会话>。`)
-  }
+  // A command names itself with `--as` or the environment around it (BOARDS_HOLDER); with neither, it is the agent
+  // this process runs in. Only an explicit `--as` is refused when it is not this agent's session: the environment may
+  // belong to another agent around this call (boardd's own boxes run CLI commands for clients), and a refusal there
+  // would keep a working command from running.
+  const chosen = flag('as')
+  const holder = chosen ?? process.env.BOARDS_HOLDER ?? defaultHolder(transport.person)
+  const problem = chosen === undefined || process.env.BOARDS_PROXIED ? null : holderProblem(chosen, true, READ_ONLY.has(name))
+  if (problem) throw new Error(problem)
   const client = new BoardsClient(transport, holder)
   // Run by boardd for a client: the run takes the id that client chose, so it can follow it by that id.
   client.nextRun = process.env.BOARDS_RUN || null

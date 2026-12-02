@@ -196,8 +196,9 @@ export class BoardLab {
     return state
   }
 
-  history(limit = 200): { actions: Action[], leases: Lease[] } & Record<string, unknown> {
-    const history: { actions: Action[], leases: Lease[] } & Record<string, unknown> = { actions: this.boards.actions(limit), leases: this.boards.leases(limit) }
+  /** Recent actions and leases; `kind` narrows the actions to one kind (a flash history, say). */
+  history(limit = 200, kind: string | null = null): { actions: Action[], leases: Lease[] } & Record<string, unknown> {
+    const history: { actions: Action[], leases: Lease[] } & Record<string, unknown> = { actions: this.boards.actions(limit, kind), leases: this.boards.leases(limit) }
     for (const part of this.historyParts) Object.assign(history, part(limit))
     return history
   }

@@ -205,15 +205,21 @@ export class Download {
       pkg.layout = input.layout
     }
     const detail = `刷机包 ${what}${pkg.flasher ? `（${pkg.flasher}）` : ''}${partitions ? `，只刷 ${partitions.join('、')}` : ''}`
+    // What it was, for a client to flash the same thing again without reading `detail`: the same input the API takes.
+    // (An uploaded file is one this boardd still has: a `data` that only names a sha256 would leave a record pointing
+    // at a file later cleaned up, so only a link and a market image keep one; a file's own text keeps what it was.)
+    const keep = input.image ? { image: input.image } : input.url ? { url: what } : null
+    const data = keep ? { package: { ...keep, ...(pkg.flasher ? { flasher: pkg.flasher } : {}),
+      ...(partitions ? { partitions } : {}), ...(pkg.layout ? { layout: pkg.layout } : {}) } } : null
     let output: string
     // A file of the store stays while its flash reads it, however long ago it was sent.
     const release = pkg.path ? this.lab.files.hold(pkg.path) : () => {}
     try {
       output = await builds.flash!(route.config, route.target, pkg, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, true)
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, null, data)
     } catch (error) {
       const failure = failed(error, signal, `${detail} 没有刷成功：`)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, failure.message)
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, failure.message, data)
       throw failure
     } finally { release(); this.ended(board) }
     if (!input.reset) return output
