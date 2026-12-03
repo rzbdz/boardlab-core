@@ -327,6 +327,15 @@ export class Locks {
     this.stir(target)
   }
 
+  /**
+   * The same, waiting for the backend's lease to follow: what the lab could not do is the answer, so a caller can tell
+   * the person (a CLI says "released" only when the lab's lease really went back). A missing board is still reported.
+   */
+  async release(target: string, caller: Caller): Promise<string[]> {
+    this.unlock(target, caller)
+    return this.settle(target)
+  }
+
   /** People may take a lock from its holder with a recorded reason; the queue keeps its order. */
   steal(target: string, holder: string, reason: string): LockResult {
     if (!isHuman(holder)) throw new BoardError('forbidden', '只有人可以抢锁')

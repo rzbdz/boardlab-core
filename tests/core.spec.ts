@@ -622,6 +622,72 @@ describe('remote labs', () => {
     expect(svc.boards.list().map(board => board.name)).not.toContain('lab2-sub0-0')
   })
 
+  it('says when a released board\'s lab lease could not be given back, rather than only "released"', async () => {
+    // The lock is gone either way; the lab's lease is retried at the next sync. A page shows `leaseError`, but a CLI-only
+    // person would never hear it, so `unlock` waits for the give and reports what could not be done.
+    class StubbornLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      failing = false
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        if (this.leases.has(device) && this.leases.get(device)?.token !== who.token) throw new Error('leased elsewhere')
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        if (this.failing) throw new Error('host unreachable')
+        if (this.leases.get(device)?.token === token) this.leases.delete(device)
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const lab = new StubbornLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
+    lab.failing = true
+    expect(await call(svc, '/api/unlock', 'claude:alice', { board: 'lab1-sub0-0', token: alice.token })).toEqual({ leaseErrors: ['host unreachable'] })
+    expect(svc.locks.held('lab1-sub0-0')).toBeNull()
+    expect(svc.boards.get('lab1-sub0-0').lab?.leaseError).toMatch(/host unreachable/)
+    // The host is back: letting go says nothing to report, and the lease is gone.
+    lab.failing = false
+    const bob = await svc.locks.lock('lab1-sub0-1', 'claude:bob', '调试')
+    expect(await call(svc, '/api/unlock', 'claude:bob', { board: 'lab1-sub0-1', token: bob.token })).toEqual({ leaseErrors: [] })
+    expect(lab.leases.has('sub0-1')).toBe(false)
+  })
+
+  it('has `boardlab unlock` say when the lab lease could not be given back', async () => {
+    class StubbornLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      failing = false
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        if (this.leases.has(device) && this.leases.get(device)?.token !== who.token) throw new Error('leased elsewhere')
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        if (this.failing) throw new Error('host unreachable')
+        if (this.leases.get(device)?.token === token) this.leases.delete(device)
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const lab = new StubbornLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    await svc.locks.lock('lab1-sub0-0', 'user:alice', '调试')
+    lab.failing = true
+    const running = await serve(svc, { port: 47000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    const lines: string[] = []
+    const log = console.log
+    console.log = (line: string) => lines.push(line)
+    try { await main(['unlock', 'lab1-sub0-0', '--state-dir', dir, '--as', 'user:alice']) } finally { console.log = log; await running.close() }
+    expect(lines.join('\n')).toContain('已释放 lab1-sub0-0')
+    expect(lines.join('\n')).toContain('实验室的租约没能还回去（host unreachable）')
+    expect(svc.locks.held('lab1-sub0-0')).toBeNull()
+  })
+
   it('hands a lab that boots by itself the whole file sequence in one call', async () => {
     class BootingLab extends FakeLab {
       boots: Array<{ files: BootFile[], lease: string | null }> = []

@@ -433,7 +433,7 @@ export class BoardsClient {
   }
   lock(board: string, purpose: string, queue: 'none' | 'join' | 'wait' = 'none', signal?: AbortSignal) { return this.call<LockResult>('POST', '/api/lock', { board, purpose, queue }, signal) }
   unqueue(board: string) { return this.call<{ ok: true }>('POST', '/api/unqueue', { board }) }
-  unlock(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/unlock', { board, token }) }
+  unlock(board: string, token?: string | null) { return this.call<{ leaseErrors?: string[] }>('POST', '/api/unlock', { board, token }) }
   steal(board: string, reason: string) { return this.call<LockResult>('POST', '/api/steal', { board, reason }) }
   /** A person takes a board someone else holds, for one operation: it goes back to nobody once that ends. */
   /** Step in on a board for one operation beside whoever holds it: the lock stays theirs, and this ends with the one operation (the token it gives is what acts on the board). */
