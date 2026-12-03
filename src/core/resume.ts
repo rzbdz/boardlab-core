@@ -23,7 +23,7 @@ export function resumeRuns(lab: BoardLab, isAlive: (pid: number) => boolean = la
     const how = row.handle ? follower(lab, row) : null
     if (!how) {
       kernel.runs.end(row.id, 'interrupted', INTERRUPTED, null)
-      for (const board of row.boards) kernel.record(row.by, board.startsWith('lab:') ? null : board, row.kind, row.label, false, INTERRUPTED)
+      for (const board of row.boards) kernel.record(row.by, board.startsWith('lab:') ? null : board, row.kind, row.label, false, INTERRUPTED, null, { title: row.label.replace(/中$/, '') })
       for (const board of row.boards) kernel.changed(board.startsWith('lab:') ? null : board)
       interrupted.push(row.id)
       continue
@@ -47,12 +47,12 @@ function follower(lab: BoardLab, row: RunRow): (() => Promise<string>) | null {
     try {
       const output = await lab.kernel.doing([board], row.kind, row.label, row.by, (line, signal) => follow.call(route.backend, route.config, route.target, row.handle!, lab.download.follow(board, line), signal),
         { resume: { id: row.id, since: row.since }, cancellable: row.cancellable })
-      lab.kernel.record(row.by, board, row.kind, detail, true)
+      lab.kernel.record(row.by, board, row.kind, detail, true, null, null, { title: row.label.replace(/中$/, '') })
       return output
     } catch (error) {
       // Not followed at all (the board was taken by another run in between): nobody knows how it ended.
       if (lab.kernel.runs.get(row.id)?.status === 'running') lab.kernel.runs.end(row.id, 'interrupted', INTERRUPTED, null)
-      lab.kernel.record(row.by, board, row.kind, detail, false, error instanceof CancelledError ? error.message : (error as Error).message)
+      lab.kernel.record(row.by, board, row.kind, detail, false, error instanceof CancelledError ? error.message : (error as Error).message, null, { title: row.label.replace(/中$/, '') })
       throw error
     } finally { lab.download.ended(board) }
   }

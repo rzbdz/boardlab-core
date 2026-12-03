@@ -127,7 +127,7 @@ export class Files {
       if (error instanceof BoardError && /sha256 对不上/.test(error.message)) rmSync(part, { force: true })
       throw error
     }
-    this.k.record(actor, null, 'file', `${safe} ${sha256.slice(0, 12)}`, true, `${size} 字节`)
+    this.k.record(actor, null, 'file', `${safe} ${sha256.slice(0, 12)}`, true, `${size} 字节`, null, { title: '文件' })
     return { sha256, size, received: size, done: true, stored: true }
   }
 
@@ -187,7 +187,7 @@ export class Files {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     renameSync(path, join(dir, safe))
     rmSync(incoming, { recursive: true, force: true })
-    this.k.record(actor, null, 'file', `${safe} ${sha256.slice(0, 12)}`, true, `${stat.size} 字节`)
+    this.k.record(actor, null, 'file', `${safe} ${sha256.slice(0, 12)}`, true, `${stat.size} 字节`, null, { title: '文件' })
     return { sha256, size: stat.size, received: stat.size, done: true, stored: true }
   }
 
@@ -268,7 +268,7 @@ export class Files {
     mkdirSync(keep, { recursive: true, mode: 0o700 })
     renameSync(data, join(keep, meta.name))
     rmSync(dir, { recursive: true, force: true })
-    this.k.record(actor, null, 'file', `${meta.name} ${sha256.slice(0, 12)}`, true, `${got} 字节`)
+    this.k.record(actor, null, 'file', `${meta.name} ${sha256.slice(0, 12)}`, true, `${got} 字节`, null, { title: '文件' })
     this.bound()
     return { sha256, size: got, received: got, done: true, stored: true, name: meta.name }
   }

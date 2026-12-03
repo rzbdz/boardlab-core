@@ -69,7 +69,7 @@ export function debugEndpoints(lab: BoardLab): Endpoint[] {
         const result = await lab.kernel.doing<DebugPath | { message: string }>([name], 'debug', `调试：${action}`, caller.holder, (_line, signal) => run(signal), { lease: held.id, cancellable: true })
         if (action === 'start') live.add(name)
         if (action === 'stop') live.delete(name)
-        lab.kernel.record(caller.holder, name, 'debug', action, true)
+        lab.kernel.record(caller.holder, name, 'debug', action, true, null, null, { title: '调试' })
         return { debug: result }
       },
     },

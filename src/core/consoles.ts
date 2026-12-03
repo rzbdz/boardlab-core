@@ -291,7 +291,7 @@ export class Consoles {
         if (!this.humans.has(`${board}\0${chip.die}\0${caller.holder}`)) {
           this.humans.add(`${board}\0${chip.die}\0${caller.holder}`)
           const held = this.lab.locks.held(board)
-          this.lab.kernel.record(lease.holder, board, 'console-input', `${chip.die}（人，不查锁${held && held.holder !== caller.holder ? `；锁在 ${held.holder} 手里` : ''}）`, true)
+          this.lab.kernel.record(lease.holder, board, 'console-input', `${chip.die}（人，不查锁${held && held.holder !== caller.holder ? `；锁在 ${held.holder} 手里` : ''}）`, true, null, null, { title: '串口交互' })
         }
         session.send(Buffer.from(input.data, 'utf8'))
         return
@@ -307,7 +307,7 @@ export class Consoles {
       const forget = () => { if (this.typing.get(key) === entry) { this.typing.delete(key); if (entry!.timer) clearTimeout(entry!.timer) } }
       opening.then(session => session.onClose(forget), forget)
       const held = this.lab.locks.held(board)
-      this.lab.kernel.record(lease.holder, board, 'console-input', asHuman ? `${chip.die}（人，不查锁${held && held.holder !== caller.holder ? `；锁在 ${held.holder} 手里` : ''}）` : chip.die, true)
+      this.lab.kernel.record(lease.holder, board, 'console-input', asHuman ? `${chip.die}（人，不查锁${held && held.holder !== caller.holder ? `；锁在 ${held.holder} 手里` : ''}）` : chip.die, true, null, null, { title: '串口交互' })
     }
     let session: ConsoleSession
     try { session = await entry.session }
@@ -353,7 +353,7 @@ export class Consoles {
         session.onClose(() => { clearTimeout(timer); resolve(false) })
         session.send(input.text + (input.newline === false ? '' : '\n'))
       })
-      this.lab.kernel.record(lease.holder, board, 'send', `${chip.die}: ${input.text.slice(0, 120)}`, true, pattern ? (matched ? '匹配' : '超时') : null)
+      this.lab.kernel.record(lease.holder, board, 'send', `${chip.die}: ${input.text.slice(0, 120)}`, true, pattern ? (matched ? '匹配' : '超时') : null, null, { title: '串口输入' })
       return { output: stripAnsi(output), matched }
     } finally { session.close() }
   }

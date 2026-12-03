@@ -396,7 +396,7 @@ export async function serve(lab: BoardLab, options: ServeOptions): Promise<Servi
         const name = new URL(request.url ?? '/', 'http://boardd').searchParams.get('name') ?? ''
         if (!list?.frontends.some(item => item.name === name)) return send(response, 400, { error: `没有这个前端：${name}` })
         lab.kernel.setSetting(FRONTEND_SETTING, name)
-        lab.kernel.record(holder, null, 'frontend', name, true, null)
+        lab.kernel.record(holder, null, 'frontend', name, true, null, null, { title: '切换前端' })
         return send(response, 200, { current: name })
       }
       return send(response, 200, { ...(list ?? { default: null, frontends: [] }), current: list ? current(list) : null })

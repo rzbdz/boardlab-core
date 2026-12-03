@@ -69,12 +69,12 @@ export class Download {
     const image = this.verifiedFirmware(input.firmware, target.soc)
     try {
       const output = await route.backend.download.stage(route.config, route.target, image, undefined, signal)
-      this.lab.kernel.record(lease.holder, board, 'stage', `${chip.die}: ${image.purpose} ${image.sha256.slice(0, 12)}`, true)
+      this.lab.kernel.record(lease.holder, board, 'stage', `${chip.die}: ${image.purpose} ${image.sha256.slice(0, 12)}`, true, null, null, { title: '加载镜像' })
       this.unknown(board)
       return output
     } catch (error) {
       const failure = failed(error, signal)
-      this.lab.kernel.record(lease.holder, board, 'stage', `${chip.die}: ${image.purpose}`, false, failure.message)
+      this.lab.kernel.record(lease.holder, board, 'stage', `${chip.die}: ${image.purpose}`, false, failure.message, null, { title: '加载镜像' })
       throw failure
     }
   }
@@ -116,11 +116,11 @@ export class Download {
       const names = files.map((file, index) => `${index + 1}/${files.length} ${basename(file.path)} ${file.sha256.slice(0, 12) || '板卡主机取文件'}`).join('，')
       try {
         const output = await download.boot(route.config, route.target, files, this.timing, signal)
-        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '))
+        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '), null, { title: '内存启动' })
         return [...listing, output].join('\n')
       } catch (error) {
         const failure = failed(error, signal, '实验室没能内存启动：')
-        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, failure.message)
+        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, failure.message, null, { title: '内存启动' })
         throw failure
       } finally { this.unknown(board) }
     }
@@ -133,10 +133,10 @@ export class Download {
           stopped(signal)
           if (index) await this.portBack(download, route.config, route.target, index === 1 ? this.timing.firstMs : this.timing.laterMs, signal)
           outputs.push(await download.stage(route.config, route.target, file, this.timing.stageMs, signal))
-          this.lab.kernel.record(lease.holder, board, 'boot', step, true, file.path)
+          this.lab.kernel.record(lease.holder, board, 'boot', step, true, file.path, null, { title: '内存启动' })
         } catch (error) {
           const failure = failed(error, signal, `第 ${index + 1} 个文件 ${file.path} 没有加载成功：`)
-          this.lab.kernel.record(lease.holder, board, 'boot', step, false, failure.message)
+          this.lab.kernel.record(lease.holder, board, 'boot', step, false, failure.message, null, { title: '内存启动' })
           throw failure
         }
       }
@@ -170,16 +170,18 @@ export class Download {
     const method = input.method ?? 'load'
     const known = this.lab.backends.builds(board)
     if (known.length && !known.includes(input.sdk)) throw new BoardError('invalid', `${board} 不能跑 SDK ${input.sdk}（可以：${known.join('、')}）`)
-    // What a person reading the history needs to tell this boot from the same SDK's usual one.
+    // The record's title says what kind of operation it was; its detail only the parts a person needs to tell this
+    // boot from the same SDK's usual one.
     const args = input.bootArgs?.trim()
-    const detail = `${input.sdk} ${method === 'download' ? '刷机' : '内存启动'}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}${args ? ` 参数 ${args.length > 60 ? `${args.slice(0, 57)}…` : args}` : ''}`
+    const title = method === 'download' ? '刷机' : '内存启动'
+    const detail = `${input.sdk}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}${args ? ` 参数 ${args.length > 60 ? `${args.slice(0, 57)}…` : args}` : ''}`
     try {
       const output = await builds.boot(route.config, route.target, { sdk: input.sdk, method, variant: input.variant ?? null, brk: input.brk ?? null, bootArgs: input.bootArgs ?? null }, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, true)
+      this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, true, null, null, { title })
       return output
     } catch (error) {
-      const failure = failed(error, signal, `${detail}没有成功：`)
-      this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, false, failure.message)
+      const failure = failed(error, signal, `${input.sdk} ${title}没有成功：`)
+      this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, false, failure.message, null, { title })
       throw failure
     } finally { this.ended(board) }
   }
@@ -203,7 +205,7 @@ export class Download {
       if (!NAME.test(input.layout)) throw new BoardError('invalid', `布局名不合法：${input.layout}`)
       pkg.layout = input.layout
     }
-    const detail = `刷机包 ${what}${pkg.flasher ? `（${pkg.flasher}）` : ''}${partitions ? `，只刷 ${partitions.join('、')}` : ''}`
+    const detail = `${what}${pkg.flasher ? `（${pkg.flasher}）` : ''}${partitions ? `，只刷 ${partitions.join('、')}` : ''}`
     // What it was, for a client to flash the same thing again without reading `detail`: the same input the API takes.
     // (An uploaded file is one this boardd still has: a `data` that only names a sha256 would leave a record pointing
     // at a file later cleaned up, so only a link and a market image keep one; a file's own text keeps what it was.)
@@ -215,10 +217,10 @@ export class Download {
     const release = pkg.path ? this.lab.files.hold(pkg.path) : () => {}
     try {
       output = await builds.flash!(route.config, route.target, pkg, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, null, data)
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, null, data, { title: '刷机包' })
     } catch (error) {
       const failure = failed(error, signal, `${detail} 没有刷成功：`)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, failure.message, data)
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, failure.message, data, { title: '刷机包' })
       throw failure
     } finally { release(); this.ended(board) }
     if (!input.reset) return output

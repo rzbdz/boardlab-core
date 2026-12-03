@@ -77,12 +77,12 @@ export class Relay {
         }
       }
     } catch (error) {
-      this.lab.kernel.record(lease.holder, target, kind, detail, false, (error as Error).message)
+      this.lab.kernel.record(lease.holder, target, kind, detail, false, (error as Error).message, null, { title: kind === 'reset' ? '复位' : '进入下载模式' })
       throw error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message)
     } finally {
       done()
     }
-    this.lab.kernel.record(lease.holder, target, kind, detail, true, message)
+    this.lab.kernel.record(lease.holder, target, kind, detail, true, message, null, { title: kind === 'reset' ? '复位' : '进入下载模式' })
     if (route.isBoard) this.lab.boards.setMode(target, kind === 'reset' ? 'normal' : 'download')
     this.lab.kernel.changed(target)
     // A reset or a download mode is an operation like any other: one a person took the board by force for ends here.
@@ -110,10 +110,10 @@ export class Relay {
     let message: string
     try { message = await route.backend.channels.set(route.config, route.target, input.channel, input.action, ms) }
     catch (error) {
-      this.lab.kernel.record(lease.holder, board, 'relay', detail, false, (error as Error).message)
+      this.lab.kernel.record(lease.holder, board, 'relay', detail, false, (error as Error).message, null, { title: '继电器' })
       throw new BoardError('hardware', (error as Error).message)
     }
-    this.lab.kernel.record(lease.holder, board, 'relay', detail, true, message)
+    this.lab.kernel.record(lease.holder, board, 'relay', detail, true, message, null, { title: '继电器' })
     this.lab.boards.setMode(board, 'unknown')
     this.lab.kernel.changed(board)
     this.lab.locks.finishOperation(board)
@@ -130,7 +130,7 @@ export class Relay {
     if (board.startsWith('lab:')) {
       if (!this.asked.has(board)) throw new BoardError('invalid', `${board} 没有在等人操作`)
       this.attend(board, null)
-      this.lab.kernel.record(actor, null, 'confirm', note || null, true, '已确认')
+      this.lab.kernel.record(actor, null, 'confirm', note || null, true, '已确认', null, { title: '确认人工操作' })
       return '已确认'
     }
     const route = this.lab.backends.route(board)
@@ -139,10 +139,10 @@ export class Relay {
     let message: string
     try { message = await confirm(route.config, route.target, note, request) }
     catch (error) {
-      this.lab.kernel.record(actor, board, 'confirm', note || null, false, (error as Error).message)
+      this.lab.kernel.record(actor, board, 'confirm', note || null, false, (error as Error).message, null, { title: '确认人工操作' })
       throw new BoardError('hardware', (error as Error).message)
     }
-    this.lab.kernel.record(actor, board, 'confirm', note || null, true, message)
+    this.lab.kernel.record(actor, board, 'confirm', note || null, true, message, null, { title: '确认人工操作' })
     this.lab.kernel.changed(board)
     this.lab.locks.finishOperation(board)
     return message

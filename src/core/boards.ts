@@ -30,7 +30,7 @@ const toChip = (row: Row): Chip => ({
 })
 export const toAction = (row: Row): Action => ({
   id: Number(row.id), at: String(row.at), actor: String(row.actor), board: str(row.board), kind: String(row.kind),
-  detail: str(row.detail), ok: row.ok === 1, message: str(row.message), data: obj(row.data),
+  title: str(row.title), detail: str(row.detail), ok: row.ok === 1, message: str(row.message), data: obj(row.data),
 })
 
 /** A JSON column as the object it holds, null for an empty one or one this version cannot read. */
@@ -145,7 +145,7 @@ export class Boards {
           .run(input.name, chip.die ?? `die${index}`, chip.serialPath ?? null, chip.alias ?? null, chip.downloadUsbPath ?? null, chip.usbId ?? null)
       })
       this.rememberModel(product)
-      this.lab.kernel.record(actor, input.name, 'add', input.slot != null ? `槽位 ${input.slot}` : null, true)
+      this.lab.kernel.record(actor, input.name, 'add', input.slot != null ? `槽位 ${input.slot}` : null, true, null, null, { title: '登记板子' })
     })
     this.lab.kernel.changed(input.name)
   }
@@ -163,7 +163,7 @@ export class Boards {
     const detail = await this.lab.backends.release(actor, board)
     await this.lab.backends.giveBack(name)
     transaction(this.lab.kernel.db, () => { this.lab.locks.forget(name); this.drop(name) })
-    this.lab.kernel.record(actor, name, 'remove', detail, true)
+    this.lab.kernel.record(actor, name, 'remove', detail, true, null, null, { title: '移除板子' })
     this.lab.kernel.changed(name)
   }
 
@@ -193,9 +193,9 @@ export class Boards {
     }
     // A note has its own action: it is what the board says about itself, not a field among others. A field that came
     // along as `undefined` (`/api/board` always sends `slot`) was not set, and is no edit either.
-    if (patch.notes !== undefined) this.lab.kernel.record(actor, name, 'note', patch.notes ?? '清掉了', true)
+    if (patch.notes !== undefined) this.lab.kernel.record(actor, name, 'note', patch.notes ?? '清掉了', true, null, null, { title: '改备注' })
     const others = Object.fromEntries(Object.entries(patch).filter(([key, value]) => key !== 'notes' && value !== undefined))
-    if (Object.keys(others).length) this.lab.kernel.record(actor, name, 'edit', JSON.stringify(others), true)
+    if (Object.keys(others).length) this.lab.kernel.record(actor, name, 'edit', JSON.stringify(others), true, null, null, { title: '编辑板子' })
     this.lab.kernel.changed(name)
   }
 

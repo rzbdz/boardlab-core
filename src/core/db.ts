@@ -11,7 +11,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, re
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseRestore } from '../shared/types.ts'
 
-const SCHEMA_VERSION = 12
+const SCHEMA_VERSION = 13
 
 export interface OpenOptions {
   /** Check the file first and, when it fails, restore it from the newest good copy in this directory (see `recoverDatabase`). */
@@ -105,6 +105,9 @@ export function openDatabase(file: string, options: OpenOptions = {}): DatabaseS
   // Version 11: an action's own payload as JSON (a flash's package, say), beside the text a person reads. A client
   // re-opens the thing from it; nothing about a package's kind is kept here.
   addColumn(db, 'actions', 'data', 'TEXT')
+  // Version 13: what to call the action's kind to a person, in the words of whoever recorded it (see `Action.title`).
+  // A row from before has none: a reader falls back to its kind.
+  addColumn(db, 'actions', 'title', 'TEXT')
   db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`)
   // A restore loses what changed after the copy: it is written down in the database it made, so boardd reports it (in
   // its state, to the page and `boardlab status`) until someone has seen it, not only in a log nobody reads.

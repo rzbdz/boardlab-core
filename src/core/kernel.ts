@@ -204,7 +204,7 @@ export class Kernel {
       const reason = new CancelledError(`已取消：${target} 的${what}被 ${by} 取消了`)
       run.stop.abort(reason)
       answered = reason.answered()
-      answered.then(() => this.record(by, board, 'cancel', entry.label, true, null), error => this.record(by, board, 'cancel', entry.label, false, (error as Error).message))
+      answered.then(() => this.record(by, board, 'cancel', entry.label, true, null, null, { title: '取消操作' }), error => this.record(by, board, 'cancel', entry.label, false, (error as Error).message, null, { title: '取消操作' }))
     } else {
       const reason = run.stop.signal.reason
       answered = reason instanceof CancelledError ? reason.answered() : Promise.resolve()
@@ -253,9 +253,9 @@ export class Kernel {
   /** Write down what happened. `data` is the action's own payload (a flash's package, say), for a client to re-open it
    * from; `detail` stays the text a person reads. */
   record(actor: string, board: string | null, kind: string, detail: string | null, ok: boolean, message: string | null = null,
-         data: Record<string, unknown> | null = null) {
-    this.db.prepare('INSERT INTO actions(at, actor, board, kind, detail, ok, message, data) VALUES(?,?,?,?,?,?,?,?)')
-      .run(this.iso(), actor, board, kind, detail, ok ? 1 : 0, message, data ? JSON.stringify(data) : null)
+         data: Record<string, unknown> | null = null, options: { title?: string | null } = {}) {
+    this.db.prepare('INSERT INTO actions(at, actor, board, kind, detail, ok, message, data, title) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(this.iso(), actor, board, kind, detail, ok ? 1 : 0, message, data ? JSON.stringify(data) : null, options.title?.trim() || null)
   }
 
   /** Record an undo with the module being set up now, if any (`BoardLab` sets this to its loader). */

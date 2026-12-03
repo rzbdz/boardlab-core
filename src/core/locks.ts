@@ -95,13 +95,13 @@ export class Locks {
     }
     const answer = new Promise<'yield' | 'deny' | 'timeout'>(resolve => {
       this.yields.set(target, { request, answer: resolve })
-      this.k.record(holder, target, 'yield-request', purpose, false, `等 ${held.holder} 让出`)
+      this.k.record(holder, target, 'yield-request', purpose, false, `等 ${held.holder} 让出`, null, { title: '请求让出' })
       this.k.changed(target)
       setTimeout(() => {
         // Only this request's own wait ends here: a later one on the same board keeps waiting.
         if (this.yields.get(target)?.request !== request) return
         this.yields.delete(target)
-        this.k.record(holder, target, 'yield-request', purpose, false, '等了 60 秒没有回应')
+        this.k.record(holder, target, 'yield-request', purpose, false, '等了 60 秒没有回应', null, { title: '请求让出' })
         this.k.changed(target)
         resolve('timeout')
       }, this.yieldTimeoutMs).unref?.()
@@ -109,7 +109,7 @@ export class Locks {
     const what = await answer
     if (what === 'yield') {
       this.end(held, 'released', `${held.holder} 让给了 ${holder}`)
-      this.k.record(held.holder, target, 'yield', `${holder}（${purpose}）`, true)
+      this.k.record(held.holder, target, 'yield', `${holder}（${purpose}）`, true, null, null, { title: '让给 AI' })
       this.k.changed(target)
       return true
     }
@@ -196,7 +196,7 @@ export class Locks {
     const lease: Lease = { id: randomUUID(), board: target, holder, purpose, startedAt: this.k.iso(), status: 'held', endedAt: null, endReason: null }
     this.k.db.prepare('INSERT INTO leases(id, board, holder, purpose, token_hash, started_at, status, gate_token) VALUES(?,?,?,?,?,?,?,?)')
       .run(lease.id, target, holder, purpose, hash(token), lease.startedAt, 'held', gateToken)
-    this.k.record(holder, target, 'lock', purpose, true)
+    this.k.record(holder, target, 'lock', purpose, true, null, null, { title: '拿锁' })
     return { lease, token, gateToken }
   }
 
@@ -246,12 +246,12 @@ export class Locks {
       if (mine) return mode === 'join' ? { lease: null, token: null, gateToken: null, queued: { position: queue.indexOf(mine) + 1 } } : { waiter: mine.id }
       const id = randomUUID()
       this.k.db.prepare('INSERT INTO lease_waiters(id, board, holder, purpose, queued_at) VALUES(?,?,?,?,?)').run(id, target, holder, purpose, this.k.iso())
-      this.k.record(holder, target, 'queue', purpose, true, `第 ${queue.length + 1} 位`)
+      this.k.record(holder, target, 'queue', purpose, true, `第 ${queue.length + 1} 位`, null, { title: '排队' })
       return mode === 'join' ? { lease: null, token: null, gateToken: null, queued: { position: queue.length + 1 } } : { waiter: id }
     }) }
     catch (error) {
       // A lock that was refused is recorded too: who asked, for what, and why not (the history shows it, ok=false).
-      if (error instanceof BoardError && error.code === 'locked') this.k.record(holder, target, 'lock', purpose, false, error.message)
+      if (error instanceof BoardError && error.code === 'locked') this.k.record(holder, target, 'lock', purpose, false, error.message, null, { title: '拿锁' })
       throw error
     }
     this.k.changed(target)
@@ -267,7 +267,7 @@ export class Locks {
         const refused = refusals.find(Boolean)
         if (refused && this.held(target)?.id === result.lease.id) {
           this.end(result.lease, 'released', `实验室拒绝：${refused}`)
-          this.k.record(holder, target, 'lock', purpose, false, refused)
+          this.k.record(holder, target, 'lock', purpose, false, refused, null, { title: '拿锁' })
           this.k.changed(target)
           this.stir(target)
           throw new BoardError('locked', `实验室没有让出 ${target}：${refused}`)
@@ -297,7 +297,7 @@ export class Locks {
   unqueue(target: string, holder: string) {
     const removed = this.k.db.prepare('DELETE FROM lease_waiters WHERE board=? AND holder=?').run(target, holder).changes
     if (!removed) throw new BoardError('not-found', `你没有在 ${target} 排队`)
-    this.k.record(holder, target, 'unqueue', null, true)
+    this.k.record(holder, target, 'unqueue', null, true, null, null, { title: '退出排队' })
     this.k.changed(target)
   }
 
@@ -342,7 +342,7 @@ export class Locks {
     // Letting go is the holder's own: a person stepping in ends their step-in, never the lock under it.
     if (this.steppingIn(target, caller)) { this.finishOperation(target); return }
     this.end(lease, 'released', '主动释放')
-    this.k.record(lease.holder, target, 'unlock', null, true)
+    this.k.record(lease.holder, target, 'unlock', null, true, null, null, { title: '放锁' })
     this.k.changed(target)
     this.promote(target)
     this.stir(target)
@@ -382,7 +382,7 @@ export class Locks {
       this.takes.delete(target)
       if (held) this.end(held, 'stolen', `${holder}：${reason}`)
       this.k.db.prepare('DELETE FROM lease_waiters WHERE board=? AND holder=?').run(target, holder)
-      this.k.record(holder, target, 'steal', reason, true, held ? `原持有人 ${held.holder}` : '没有持有人')
+      this.k.record(holder, target, 'steal', reason, true, held ? `原持有人 ${held.holder}` : '没有持有人', null, { title: '抢锁' })
       return { previous: held?.holder ?? null, ...this.grant(target, holder, `抢锁：${reason.trim()}`) }
     })
     if (result.previous) this.k.emit({ type: 'lease-stolen', board: target, from: result.previous, by: holder, reason })
@@ -414,7 +414,7 @@ export class Locks {
     const token = newToken()
     const lease: Lease = { id: randomUUID(), board: target, holder, purpose: TAKEOVER, startedAt: this.k.iso(), status: 'held', endedAt: null, endReason: null }
     this.takes.set(target, { holder, token })
-    this.k.record(holder, target, 'take-over', now.purpose, true, `接管 ${now.holder} 的一次操作`)
+    this.k.record(holder, target, 'take-over', now.purpose, true, `接管 ${now.holder} 的一次操作`, null, { title: '接管一次操作' })
     this.k.changed(target)
     return { lease: { ...lease, holder: now.holder }, token }
   }
@@ -451,7 +451,7 @@ export class Locks {
     const take = this.takes.get(target)
     if (take) {
       this.takes.delete(target)
-      this.k.record(TAKEOVER_BY, target, 'take-over-end', null, true, '接管的一次操作做完了')
+      this.k.record(TAKEOVER_BY, target, 'take-over-end', null, true, '接管的一次操作做完了', null, { title: '接管结束' })
       this.k.changed(target)
     }
     // A backend's lease of its own is no holder's: give it back, the next lock takes a fresh one.
@@ -463,7 +463,7 @@ export class Locks {
     const targets = [...this.takes.keys()]
     for (const target of targets) {
       this.takes.delete(target)
-      this.k.record(TAKEOVER_BY, target, 'take-over-end', null, true, 'boardd 重新开始，接管的一次操作作废')
+      this.k.record(TAKEOVER_BY, target, 'take-over-end', null, true, 'boardd 重新开始，接管的一次操作作废', null, { title: '接管结束' })
       this.k.changed(target)
     }
     return targets.length

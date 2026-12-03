@@ -51,7 +51,7 @@ export class Leases {
     try {
       const out = await route.backend.lease.give(route.config, route.target.device, token)
       if (out && Array.isArray(out.sessions) && out.sessions.length) locks.stoppedSessions(board, out.sessions.map(String))
-    } catch (error) { kernel.record('boardd', board, 'lab-lease', route.id, false, `离开列表前没有还回租约：${(error as Error).message}`) }
+    } catch (error) { kernel.record('boardd', board, 'lab-lease', route.id, false, `离开列表前没有还回租约：${(error as Error).message}`, null, { title: '实验室租约' }) }
   }
 
   /** Make a board's backend lease follow its lock: held for the holder (renewed, renamed on handover or steal) while
@@ -94,7 +94,7 @@ export class Leases {
     }
     if (error) this.errors.set(board, error); else this.errors.delete(board)
     if (error !== before) {
-      if (error) kernel.record('boardd', board, 'lab-lease', route.id, false, error)
+      if (error) kernel.record('boardd', board, 'lab-lease', route.id, false, error, null, { title: '实验室租约' })
       kernel.changed(board)
     }
     return error
@@ -109,7 +109,7 @@ export class Leases {
     const { kernel } = this.host
     // A host that announces changes makes each sync a fresh take look like a change of token: said once per lock.
     if (kernel.db.prepare('UPDATE boards SET lab_lapsed_at=? WHERE name=? AND lab_lapsed_at IS NULL').run(kernel.iso(), board).changes === 0) return
-    kernel.record('boardd', board, 'lab-lease', route.id, false, '实验室的租约在 boardd 不在这段时间里过期过，已经重新拿到：中途可能有别人用过这块板')
+    kernel.record('boardd', board, 'lab-lease', route.id, false, '实验室的租约在 boardd 不在这段时间里过期过，已经重新拿到：中途可能有别人用过这块板', null, { title: '实验室租约' })
     kernel.changed(board)
   }
 

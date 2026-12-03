@@ -119,7 +119,7 @@ export class Backends {
     if (this.instances.has(id)) throw new BoardError('conflict', `已经有实验室 ${id}`)
     this.register(id, offered.create(id), { kind })
     this.lab.kernel.setSetting('labs.added', JSON.stringify([...this.added(), { id, kind }]))
-    this.lab.kernel.record(actor, null, 'lab-add', `${id}（${offered.title}）`, true, null)
+    this.lab.kernel.record(actor, null, 'lab-add', `${id}（${offered.title}）`, true, null, null, { title: '添加实验室' })
     this.lab.kernel.changed(null)
     return this.labSetting(id)
   }
@@ -145,7 +145,7 @@ export class Backends {
       this.lab.kernel.setSetting('labs.added', JSON.stringify(this.added().filter(item => item.id !== id)))
     })
     this.instances.delete(id)
-    this.lab.kernel.record(actor, null, 'lab-remove', id, true, null)
+    this.lab.kernel.record(actor, null, 'lab-remove', id, true, null, null, { title: '删实验室' })
     this.lab.kernel.changed(null)
   }
 
@@ -266,7 +266,7 @@ export class Backends {
     if (board.lab.heldBy) throw new BoardError('locked', `${board.name} 现在由 ${board.lab.heldBy} 直接在实验室主机上占着（不经 boardd）：请先让那边释放`)
     try { await remove(this.config(instance.id), board.lab.device) }
     catch (error) {
-      this.lab.kernel.record(actor, board.name, 'remove', instance.id, false, (error as Error).message)
+      this.lab.kernel.record(actor, board.name, 'remove', instance.id, false, (error as Error).message, null, { title: '移除板子' })
       throw new BoardError('hardware', (error as Error).message)
     }
     this.devices.delete(board.name)
@@ -318,7 +318,7 @@ export class Backends {
       // The backend says what a person is asked to do on the progress it reports (see `Progress`); core forwards it.
       out = await refresh(route.config, route.target, options, noticing(() => {}, ask => notice(ask?.message ?? null, ask?.request ?? null)), signal)
     } catch (error) {
-      this.lab.kernel.record(lease.holder, board, 'refresh', detail, false, (error as Error).message)
+      this.lab.kernel.record(lease.holder, board, 'refresh', detail, false, (error as Error).message, null, { title: '重新读取' })
       throw new BoardError('hardware', (error as Error).message)
     } finally { done() }
     // The name afterwards: the one a person asked for; with `--rename`, the one the backend read the board as; else
@@ -335,7 +335,7 @@ export class Backends {
     }
     if (route.isBoard) this.lab.kernel.db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(out.device, now)
     await this.sync(route.id).catch(() => {})
-    this.lab.kernel.record(lease.holder, now, 'refresh', detail, true, out.message)
+    this.lab.kernel.record(lease.holder, now, 'refresh', detail, true, out.message, null, { title: '重新读取' })
     this.lab.boards.setMode(now, 'unknown')
     this.lab.kernel.changed(now)
     return { board: now, message: out.message }
@@ -398,7 +398,7 @@ export class Backends {
     })
     // The message names what changed, never a value: a `secret` one is as write-only as the password.
     const secret = Object.keys(input.fields ?? {}).filter(key => this.fields(id)[key]?.secret)
-    this.lab.kernel.record(actor, null, 'lab-config', `${id}${input.enabled ? ' 开启' : ' 关闭'}`, true, input.password ? '已更新密码' : clear ? '已去掉密码' : secret.length ? `已更新${secret.map(key => this.fields(id)[key]!.label).join('、')}` : null)
+    this.lab.kernel.record(actor, null, 'lab-config', `${id}${input.enabled ? ' 开启' : ' 关闭'}`, true, input.password ? '已更新密码' : clear ? '已去掉密码' : secret.length ? `已更新${secret.map(key => this.fields(id)[key]!.label).join('、')}` : null, null, { title: '配置实验室' })
     this.lab.kernel.changed(null)
     this.follow()
     if (input.enabled) return this.test(actor, id)
@@ -416,7 +416,7 @@ export class Backends {
     settings.set('verified_at', this.lab.kernel.iso())
     settings.set('verify_ok', ok ? '1' : '0')
     settings.set('verify_message', message)
-    this.lab.kernel.record(actor, null, 'lab-test', id, ok, message)
+    this.lab.kernel.record(actor, null, 'lab-test', id, ok, message, null, { title: '验证实验室' })
     // A lab whose jump host is out of reach still has power and consoles.
     await this.sync(id, actor).catch(() => {})
     this.lab.kernel.changed(null)
@@ -449,10 +449,10 @@ export class Backends {
       made = await backend.discovery.compose(this.config(id), method.id, values, context)
     } catch (error) {
       // A register that cannot be made is recorded as the failure it was, like every other register.
-      this.lab.kernel.record(actor, `${id}-${values.name ?? ''}`, 'lab-compose', method.title, false, (error as Error).message)
+      this.lab.kernel.record(actor, `${id}-${values.name ?? ''}`, 'lab-compose', method.title, false, (error as Error).message, null, { title: '手工登记板子' })
       throw error
     }
-    this.lab.kernel.record(actor, `${id}-${made.name}`, 'lab-compose', method.title, true, made.message)
+    this.lab.kernel.record(actor, `${id}-${made.name}`, 'lab-compose', method.title, true, made.message, null, { title: '手工登记板子' })
     await this.sync(id, actor).catch(() => {})
     return made
   }
@@ -545,12 +545,12 @@ export class Backends {
       if (error instanceof BusyError) { report(`没开始：${error.message}`, false); this.findingStops.delete(id); throw error }
       if (stop.signal.aborted || error instanceof CancelledError) {
         report('已取消', false)
-        this.lab.kernel.record(actor, null, kind, detail, false, '已取消')
+        this.lab.kernel.record(actor, null, kind, detail, false, '已取消', null, { title: label.replace(/中$/, '') })
         this.findingStops.delete(id)
         throw new CancelledError(`已取消：实验室 ${id} 的发现（已经登记和正在跑的那一步可能还会完成）`)
       }
       report(`失败：${(error as Error).message}`, false)
-      this.lab.kernel.record(actor, null, kind, detail, false, (error as Error).message)
+      this.lab.kernel.record(actor, null, kind, detail, false, (error as Error).message, null, { title: label.replace(/中$/, '') })
       this.findingStops.delete(id)
       throw new BoardError('hardware', (error as Error).message)
     } finally {
@@ -569,7 +569,7 @@ export class Backends {
     })
     if (registered.length) await this.sync(id, actor).catch(() => {})
     report(result.message, false)
-    this.lab.kernel.record(actor, null, kind, detail, true, result.message)
+    this.lab.kernel.record(actor, null, kind, detail, true, result.message, null, { title: label.replace(/中$/, '') })
     this.lab.kernel.changed(null)
     return { message: result.message, proposals: result.found.length, registered }
   }
@@ -586,7 +586,7 @@ export class Backends {
     const stop = this.findingStops.get(id)
     if (!stop || !this.discoveries.get(id)?.running) throw new BoardError('conflict', `实验室 ${id} 没有在找板子`)
     stop.abort(new CancelledError(`已取消：${actor} 取消了实验室 ${id} 的发现`))
-    this.lab.kernel.record(actor, null, 'lab-discover-cancel', id, true, null)
+    this.lab.kernel.record(actor, null, 'lab-discover-cancel', id, true, null, null, { title: '取消发现' })
     this.lab.kernel.changed(null)
     return { message: `让 ${id} 的发现停下：已经登记和正在进行的那一步会留着，不会影响别的板子` }
   }
@@ -605,13 +605,13 @@ export class Backends {
         try { await backend.discovery.register(this.config(id), proposal.change.finding as LabFinding, name) }
         catch (error) {
           failures.push(`${name}：${(error as Error).message}`)
-          this.lab.kernel.record(actor, `${id}-${name}`, 'proposal-apply', proposal.summary, false, (error as Error).message)
+          this.lab.kernel.record(actor, `${id}-${name}`, 'proposal-apply', proposal.summary, false, (error as Error).message, null, { title: '应用建议' })
           continue
         }
         touched.add(id)
       }
       this.lab.proposals.mark(proposal.id, decision === 'apply' ? 'applied' : 'rejected')
-      this.lab.kernel.record(actor, decision === 'apply' ? `${id}-${name}` : null, `proposal-${decision}`, proposal.summary, true)
+      this.lab.kernel.record(actor, decision === 'apply' ? `${id}-${name}` : null, `proposal-${decision}`, proposal.summary, true, null, null, { title: decision === 'apply' ? '应用建议' : '拒绝建议' })
     }
     for (const id of touched) await this.sync(id, actor).catch(() => {})
     this.lab.kernel.changed(null)
@@ -687,7 +687,7 @@ export class Backends {
     if (this.get(id).backend.ports) void this.refreshPorts(id)
     void this.sync(id).catch(() => {})
     if (news.added.length || news.removed.length) {
-      this.lab.kernel.record('boardd', null, 'lab-ports', `${id} ${news.host}`, true, [news.added.length ? `新接上 ${news.added.join(', ')}` : '', news.removed.length ? `拔掉 ${news.removed.join(', ')}` : ''].filter(Boolean).join('；'))
+      this.lab.kernel.record('boardd', null, 'lab-ports', `${id} ${news.host}`, true, [news.added.length ? `新接上 ${news.added.join(', ')}` : '', news.removed.length ? `拔掉 ${news.removed.join(', ')}` : ''].filter(Boolean).join('；'), null, { title: '接线变化' })
     }
     this.lab.kernel.emit({ type: 'lab-ports', lab: id, host: news.host, added: news.added, removed: news.removed })
   }
@@ -773,7 +773,7 @@ export class Backends {
       moved.length && `槽位里换了板子：${moved.join(', ')}`, clashes.length && `和已有的板子重名，没有列出：${clashes.join(', ')}`,
       kept.length && `${kept.join(', ')} 已经不在范围里，有人在用，先留着`].filter(Boolean).join('；')
     status(true, message)
-    if (listing() !== before) this.lab.kernel.record(actor, null, 'lab-sync', id, true, message)
+    if (listing() !== before) this.lab.kernel.record(actor, null, 'lab-sync', id, true, message, null, { title: '实验室板子变动' })
     if (listing() !== before || known() !== beforeStatus) this.lab.kernel.changed(null)
     // Keep backend leases alive (a run that outlived its lock keeps one), retry a failed give or take, release ids.
     for (const name of listed) {

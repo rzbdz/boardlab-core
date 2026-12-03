@@ -1,6 +1,7 @@
 /** Commands on boards, whatever backend they are on: the list, locks, the relay, consoles, loading and the inventory. */
 import { resolve } from 'node:path'
 import { BoardsApiError, type PackageRequest } from '../../shared/client.ts'
+import { actionTitle } from '../../shared/types.ts'
 import type { Board, FlashPlan, State } from '../../shared/types.ts'
 import { following, parseDuration, type CliPresentation, type Command, type CommandGroup } from '../command.ts'
 import { pickConsole, streamConsole } from '../console.ts'
@@ -56,7 +57,7 @@ const commands: Command[] = [
         // The board's line carries its note (the default line does too); a block below would say it twice.
         printBoards([detail.board])
         console.log('\n最近操作：')
-        for (const action of detail.actions.slice(0, 15)) console.log(`  ${action.at}  ${action.actor}  ${action.kind}${action.detail ? ` ${action.detail}` : ''}${action.ok ? '' : `  失败：${action.message}`}`)
+        for (const action of detail.actions.slice(0, 15)) console.log(`  ${action.at}  ${action.actor}  ${actionTitle(action)}${action.detail ? ` ${action.detail}` : ''}${action.ok ? '' : `  失败：${action.message}`}`)
       })
     },
   },
@@ -316,7 +317,7 @@ const commands: Command[] = [
         if (!shown.length) { console.error(`${board} 还没有记录${kind ? `（${kind}）` : ''}`); return }
         for (const action of shown) {
           const detail = action.detail ? ` ${action.detail}` : ''
-          console.log(`${action.at}  ${action.actor}  ${action.kind}${detail}${action.ok ? '' : `  失败：${action.message ?? ''}`}`)
+          console.log(`${action.at}  ${action.actor}  ${actionTitle(action)}${detail}${action.ok ? '' : `  失败：${action.message ?? ''}`}`)
         }
         console.error(`${shown.length} 条${detail.actions.length > shown.length ? `，共 ${detail.actions.length} 条（--limit 看更多）` : ''}`)
       })

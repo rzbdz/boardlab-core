@@ -251,6 +251,12 @@ export interface Action {
   actor: string
   board: string | null
   kind: string
+  /**
+   * What to call it to a person, in the words of whoever recorded it: the core says its own operations in Chinese, and
+   * a module (or a backend through a module) gives the title of a kind only it records (`ha-config`, `slot-save`…). A
+   * reader shows it as it is, and never has a table of another layer's kinds.
+   */
+  title?: string | null
   detail: string | null
   ok: boolean
   message: string | null
@@ -563,3 +569,26 @@ export type DiscoveryValues = Record<string, string>
 
 /** A lab's free ports as boardd last heard them: shown at once, refreshed in the background. */
 export interface LabPorts { hosts: LabSlots[], at: string | null, refreshing: boolean, error: string | null }
+
+/**
+ * What an action's kind is called to a person when whoever recorded it gave no `title` of its own. The core names the
+ * kinds it records; a kind recorded by a module (or by a backend through a module) carries the module's own `title`,
+ * and a reader shows a kind it has no name for as the kind itself. So a page and the CLI show a module's action in the
+ * module's words, and neither carries a table of another layer's words.
+ */
+export const CORE_ACTIONS: Record<string, string> = {
+  lock: '拿锁', unlock: '放锁', queue: '排队', unqueue: '退出排队', steal: '抢锁', 'take-over': '接管一次操作', 'take-over-end': '接管结束',
+  yield: '让给 AI', 'yield-request': '请求让出', reset: '复位', download: '进入下载模式', fastboot: '进入下载模式',
+  send: '串口输入', 'console-input': '串口交互', stage: '加载镜像', boot: '内存启动', flash: '刷机',
+  'flash-package': '刷机包', add: '登记板子', remove: '移除板子', edit: '编辑板子', note: '改备注', rename: '改名',
+  confirm: '确认人工操作', cancel: '取消操作', relay: '继电器', refresh: '重新读取', debug: '调试',
+  'lab-add': '添加实验室', 'lab-remove': '删实验室', 'lab-config': '配置实验室', 'lab-test': '验证实验室',
+  'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '发现板子', 'lab-discover-cancel': '取消发现',
+  'lab-rebuild': '重建主机', 'lab-ports': '接线变化', 'lab-compose': '手工登记板子', 'lab-slot': '槽位换板',
+  'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', file: '文件', frontend: '切换前端',
+}
+
+/** What to call an action: its own title when whoever recorded it gave one, else the core's name, else its kind. */
+export function actionTitle(action: { kind: string, title?: string | null }): string {
+  return action.title?.trim() || CORE_ACTIONS[action.kind] || action.kind
+}

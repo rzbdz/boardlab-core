@@ -1155,12 +1155,12 @@ describe('remote labs', () => {
     expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'sdk-a', method: 'download', variant: null, brk: null, bootArgs: null, lease: null }])
     expect(seen).toContain('boot k3-a with sdk-a [load]: 10 steps')
     expect(svc.boards.get('lab1-sub0-0').lab?.progress).toBeNull()
-    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'sdk-a 刷机', ok: true })
+    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', title: '刷机', detail: 'sdk-a', ok: true })
     // A run-scoped boot args and break point reach the backend's build object (feedback #42).
     expect(await svc.download.build('lab1-sub0-0', claude, { sdk: 'sdk-a', brk: 'edk2', bootArgs: 'maxcpus=1' })).toBe('job boot-7 succeeded in 41s')
     expect(lab.boots.at(-1)).toEqual({ device: 'sub0-0', sdk: 'sdk-a', method: 'load', variant: null, brk: 'edk2', bootArgs: 'maxcpus=1', lease: null })
     // The history says what made this boot different from the same SDK's usual one.
-    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'boot', detail: 'sdk-a 内存启动 停在 edk2 参数 maxcpus=1' })
+    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'boot', title: '内存启动', detail: 'sdk-a 停在 edk2 参数 maxcpus=1' })
     await expect(svc.download.build('com260', { holder: 'user:alice' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
@@ -1208,7 +1208,7 @@ describe('remote labs', () => {
     expect(await flashing).toEqual({ output: 'job flash-3 succeeded' })
     expect(svc.boards.get(board).busy).toBeNull()
     expect(svc.boards.get(board).lab?.progress).toBeNull()
-    expect(svc.boards.detail(board).actions[0]).toMatchObject({ kind: 'flash', detail: '刷机包 https://images.example/k3/pkg.zip（tool-a）', ok: true })
+    expect(svc.boards.detail(board).actions[0]).toMatchObject({ kind: 'flash', title: '刷机包', detail: 'https://images.example/k3/pkg.zip（tool-a）', ok: true })
 
     // A file sent to boardd: the backend gets its path here and its sha256.
     const content = 'flash package'
@@ -1218,7 +1218,7 @@ describe('remote labs', () => {
     expect(lab.flashed[1]).toEqual({ device: 'sub0-0', pkg: { path: svc.files.get(sha(content))!.path, sha256: sha(content), flasher: null }, signal: true })
     lab.finish[1]!()
     await sent
-    expect(svc.boards.detail(board).actions[0]).toMatchObject({ kind: 'flash', detail: `刷机包 pkg.zip ${sha(content).slice(0, 12)}`, ok: true })
+    expect(svc.boards.detail(board).actions[0]).toMatchObject({ kind: 'flash', title: '刷机包', detail: `pkg.zip ${sha(content).slice(0, 12)}`, ok: true })
 
     // The CLI sends a file here first and hands a link on as it is.
     svc.locks.steal(board, 'user:alice', '换我来刷')
@@ -1354,7 +1354,7 @@ describe('remote labs', () => {
     expect(lab.flashed).toEqual([{ device: 'sub0-0', pkg: { url, flasher: null, partitions: ['boot'] } }])
     expect(lab.calls.at(-1)).toBe('reset sub0-0')
     expect(svc.boards.detail(board).actions.map(a => a.kind).slice(0, 2)).toEqual(['reset', 'flash'])
-    expect(svc.boards.detail(board).actions[1]).toMatchObject({ detail: '刷机包 https://images.example/pkg.zip，只刷 boot' })
+    expect(svc.boards.detail(board).actions[1]).toMatchObject({ detail: 'https://images.example/pkg.zip，只刷 boot' })
     await expect(svc.download.flashPackage(board, claude, { url, partitions: ['boot; rm'] })).rejects.toThrow(/分区名不合法/)
     // The backend says it can plan, so the page offers it.
     expect(svc.boards.get(board).lab?.canPlan).toBe(true)
@@ -2229,8 +2229,8 @@ describe('a board\'s note', () => {
       printed.length = 0
       await cli('show', 'com260')
       expect(printed.filter(line => line.includes('com260') && line.includes('对照用的板子'))).toHaveLength(1)
-      expect(printed.join('\n')).toMatch(/note 对照用的板子/)
-      expect(printed.join('\n')).not.toMatch(/edit/)
+      expect(printed.join('\n')).toMatch(/改备注 对照用的板子/)
+      expect(printed.join('\n')).not.toMatch(/编辑板子/)
       // One line, short enough to read wherever a board is listed; `--clear` is no note.
       await cli('note', 'com260', 'x'.repeat(600))
       expect(svc.boards.get('com260').notes).toHaveLength(500)
@@ -2277,19 +2277,19 @@ describe('a board\'s history', () => {
       const cli = (...argv: string[]) => main([...argv, '--state-dir', dir, '--as', 'claude:s1'])
       printed.length = 0
       await cli('history', board)
-      expect(printed.join('\n')).toMatch(/  flash sdk-a 刷机/)
-      expect(printed.join('\n')).toMatch(/  boot sdk-a 内存启动/)
-      expect(printed.join('\n')).toMatch(/  flash 刷机包 https:\/\/images\.test\/k1\/image\.zip/)
+      expect(printed.join('\n')).toMatch(/  刷机 sdk-a/)
+      expect(printed.join('\n')).toMatch(/  内存启动 sdk-a/)
+      expect(printed.join('\n')).toMatch(/  刷机包 https:\/\/images\.test\/k1\/image\.zip/)
       expect(printed.join('\n')).not.toMatch(/secret/)
       // flash only: the boot is not in it
       printed.length = 0
       await cli('history', board, '--kind', 'flash')
-      expect(printed.join('\n')).toMatch(/sdk-a 刷机/)
+      expect(printed.join('\n')).toMatch(/刷机 sdk-a/)
       expect(printed.join('\n')).not.toMatch(/内存启动/)
       // one line, newest first
       printed.length = 0
       await cli('history', board, '--kind', 'flash', '--limit', '1')
-      expect(printed.filter(line => /  flash /.test(line))).toHaveLength(1)
+      expect(printed.filter(line => /  刷机/.test(line))).toHaveLength(1)
       expect(printed.join('\n')).toMatch(/image\.zip/)
       // the same as data
       printed.length = 0

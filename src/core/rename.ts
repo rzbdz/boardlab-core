@@ -80,7 +80,7 @@ export async function renameBoard(host: RenameHost, actor: string, board: string
         } catch { stuck.push(item.to) }
       }
       const why = `${(error as Error).message}${stuck.length ? `；${stuck.join('、')} 没有改回去，下次同步时以实验室为准` : ''}`
-      lab.kernel.record(actor, board, 'rename', `${board} → ${name}`, false, why)
+      lab.kernel.record(actor, board, 'rename', `${board} → ${name}`, false, why, null, { title: '改名' })
       throw new BoardError('hardware', `改名失败：${why}`)
     }
   }
@@ -93,7 +93,7 @@ export async function renameBoard(host: RenameHost, actor: string, board: string
     if (route.backend.rename && !route.backend.rename.perChip) {
       await route.backend.rename.rename(route.config, { ...route.target, device }, oldDevice).catch(() => {})
     }
-    lab.kernel.record(actor, board, 'rename', `${board} → ${name}`, false, unplaceable)
+    lab.kernel.record(actor, board, 'rename', `${board} → ${name}`, false, unplaceable, null, { title: '改名' })
     throw new BoardError('hardware', `改名失败：${unplaceable}`)
   }
   transaction(db, () => {
@@ -105,7 +105,7 @@ export async function renameBoard(host: RenameHost, actor: string, board: string
     const failure = host.leaseErrors.get(board)
     if (failure !== undefined) { host.leaseErrors.delete(board); host.leaseErrors.set(name, failure) }
   })
-  lab.kernel.record(actor, name, 'rename', `${board} → ${name}`, true, message)
+  lab.kernel.record(actor, name, 'rename', `${board} → ${name}`, true, message, null, { title: '改名' })
   lab.kernel.changed(board)
   lab.kernel.changed(name)
   // The lease follows the rename, and the token is kept: a backend that keeps its lease under the new name renews the
