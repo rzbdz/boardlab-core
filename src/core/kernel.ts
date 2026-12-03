@@ -109,10 +109,12 @@ export class Kernel {
     const asked = options.resume ? null : requestedRun.getStore()
     const id = options.resume?.id ?? asked?.id ?? randomUUID()
     if (asked) asked.id = null
-    if (!options.resume && this.runs.get(id)) throw new BoardError('conflict', `运行编号 ${id} 已经用过了；换一个`)
     const entry: Busy = { id, kind, label, by, since: options.resume?.since ?? this.iso(), line: null, cancellable: options.cancellable ?? false }
-    // A run followed again (`resumeRuns`) was taken over already; a new one is written down from its start.
-    if (!options.resume) this.runs.start({ id, boards, kind, label, by, since: entry.since, cancellable: entry.cancellable, boot: this.boot, pid: process.pid })
+    // A run followed again (`resumeRuns`) was taken over already; a new one is written down from its start. The id is
+    // never reused, even after its record was pruned: two requests naming the same one cannot both have it.
+    if (!options.resume && !this.runs.start({ id, boards, kind, label, by, since: entry.since, cancellable: entry.cancellable, boot: this.boot, pid: process.pid })) {
+      throw new BoardError('conflict', `运行编号 ${id} 已经用过了；换一个`)
+    }
     for (const board of boards) this.busy.set(board, entry)
     const stop = new AbortController()
     this.running.set(entry, { lease: options.lease ?? null, stop, targets: boards })

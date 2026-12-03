@@ -46,11 +46,14 @@ export class RunStore {
 
   private iso() { return new Date(this.now()).toISOString() }
 
-  start(run: { id: string, boards: string[], kind: string, label: string, by: string, since: string, cancellable: boolean, boot: string, pid: number }) {
-    this.db.prepare('INSERT INTO runs(id, kind, label, holder, since, cancellable, status, boot, pid, beat) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .run(run.id, run.kind, run.label, run.by, run.since, run.cancellable ? 1 : 0, 'running', run.boot, run.pid, this.iso())
+  /** Write a run down as started; false when the id is already written (another run, or one boardd kept: never reused). */
+  start(run: { id: string, boards: string[], kind: string, label: string, by: string, since: string, cancellable: boolean, boot: string, pid: number }): boolean {
+    const inserted = Number(this.db.prepare('INSERT OR IGNORE INTO runs(id, kind, label, holder, since, cancellable, status, boot, pid, beat) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(run.id, run.kind, run.label, run.by, run.since, run.cancellable ? 1 : 0, 'running', run.boot, run.pid, this.iso()).changes) === 1
+    if (!inserted) return false
     const board = this.db.prepare('INSERT OR IGNORE INTO run_boards(run, board) VALUES(?,?)')
     for (const name of run.boards) board.run(run.id, name)
+    return true
   }
 
   /** Take over a run a gone boardd (`from`) left running; false when another process took it first. */

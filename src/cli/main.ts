@@ -326,12 +326,23 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   return command.run(context)
 }
 
+/**
+ * The exit code a failed command leaves: 1 for a failure, 3 for a board or lab someone else holds (or cannot be
+ * reached), 4 for one cancelled (neither done nor broken, as boardd's backends say), 5 for one a boardd restart
+ * interrupted (it may or may not have finished: a script must not read it as done).
+ */
+export function exitCode(error: unknown): number {
+  if (!(error instanceof BoardsApiError)) return 1
+  if (error.code === 'cancelled') return 4
+  if (error.code === 'interrupted') return 5
+  return error.status === 423 ? 3 : 1
+}
+
 /** Run the CLI as the program, when `entry` (the distribution's entry module, `import.meta.url`) is what was run. */
 export function runIfMain(cli: Cli, entry: string) {
   if (!process.argv[1] || realpathSync(process.argv[1]) !== realpathSync(fileURLToPath(entry))) return
   cli.main(process.argv.slice(2)).catch(error => {
     console.error(error instanceof BoardsApiError || error instanceof Error ? error.message : String(error))
-    // A cancelled operation is neither done nor broken: exit 4, as boardd's backends do.
-    process.exit(error instanceof BoardsApiError && error.code === 'cancelled' ? 4 : error instanceof BoardsApiError && error.status === 423 ? 3 : 1)
+    process.exit(exitCode(error))
   })
 }

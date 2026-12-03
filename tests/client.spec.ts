@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BoardsClient } from '../src/shared/client.ts'
+import { BoardsClient, BoardsApiError } from '../src/shared/client.ts'
+import { exitCode } from '../src/cli/main.ts'
 
 describe('the client while boardd is away', () => {
   it('tries a read again until boardd is back, and never a write', async () => {
@@ -17,6 +18,25 @@ describe('the client while boardd is away', () => {
       const read = client.call('GET', '/api/state')
       setTimeout(() => server.listen(socket), 600)
       await expect(read).resolves.toEqual({ ok: true })
+    } finally { server.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('says a run a boardd restart interrupted apart from a failure, with an outcome of its own', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    const socket = join(dir, 'boardd.sock')
+    let id = ''
+    const server = createServer((request, response) => {
+      if (request.method === 'POST') { id = String(request.headers['x-boards-run']); request.resume(); return void request.socket.destroy() }
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ id, status: 'interrupted', message: 'boardd 重启时这块板正在刷机，没跟到结束', line: null }))
+    })
+    await new Promise<void>(resolve => server.listen(socket, resolve))
+    try {
+      const client = new BoardsClient(socket)
+      const error = await client.flashPackage('b1', { url: 'https://images.test/pkg.zip' }).catch(failed => failed as BoardsApiError)
+      expect(error).toMatchObject({ code: 'interrupted', message: 'boardd 重启时这块板正在刷机，没跟到结束' })
+      // The CLI leaves an interrupted run with a code of its own: not a failure's 1, nor a cancel's 4.
+      expect([exitCode(error), exitCode(new BoardsApiError(500, 'the flasher broke', 'hardware')), exitCode(new BoardsApiError(409, '已取消', 'cancelled')), exitCode(new BoardsApiError(423, '在用', null))]).toEqual([5, 1, 4, 3])
     } finally { server.close(); rmSync(dir, { recursive: true, force: true }) }
   })
 
