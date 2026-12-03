@@ -15,7 +15,7 @@ export { parseDuration } from './shared/duration.ts'
 export { readLog } from './core/consoles.ts'
 export { transaction } from './core/db.ts'
 export { sha256File } from './core/files.ts'
-export { askedIn } from './core/relay.ts'
+export { askedIn, askDoneIn, attentionIn } from './core/relay.ts'
 // What a module's own command is handed by the CLI that runs it: a question on the terminal, a streamed answer, and
 // where an agent's skills live. Server side — these touch stdin/stdout and the filesystem — so not in `core/sdk.ts`,
 // which the browser build re-exports.

@@ -882,6 +882,29 @@ describe('remote labs', () => {
     expect(failed).toMatchObject({ ok: 0, message: '主机上没有这个名字' })
   })
 
+  it('goes on to what a person was asked straight after a discovery that asked, and clears it when they are done', async () => {
+    // A discovery's own progress is watched for the ask in `backends.finding`; the message that the ask is over has to
+    // be seen by the same reader, or the board keeps asking after the person did what it wanted.
+    const lines: string[] = []
+    class AskingLab extends FakeLab {
+      async run(_config: LabConfig, _method: string, _values: Record<string, string>, _context: unknown, progress: (line: string) => void) {
+        progress('ACTION NEEDED: put the board into download mode (request ab12cd34ef56)')
+        progress('slot s4: confirmed by a person')
+        progress('looking at the consoles')
+        return { message: 'done', found: [] }
+      }
+      discovery = { methods: async () => [{ id: 'one', title: '一个方法', about: '', fields: [] }], run: this.run.bind(this), register: async () => {} }
+    }
+    const lab = new AskingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    svc.events.on('event', (event: { type: string, message?: string | null }) => { if (event.type === 'attention') lines.push(String(event.message)) })
+    await svc.backends.discover('user:alice', 'lab1', true, { method: 'one' })
+    // The ask, then its end: one message and one null (the lab's ask is on the lab, not on a board).
+    expect(lines).toEqual(['put the board into download mode', 'null'])
+    expect(svc.relay.attention('lab:lab1')).toBeNull()
+  })
+
   it('lets a lab with its own registry find new boards while others are held, and forget a board only while nobody holds it', async () => {
     class RegistryLab extends FakeLab {
       hang = false

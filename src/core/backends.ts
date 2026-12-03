@@ -8,7 +8,7 @@ import type { Board, DiscoveryContext, DiscoveryMethod, DiscoveryValues, LabPort
 import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, type Backend, type BoardTarget, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots } from './backend.ts'
 import { transaction } from './db.ts'
 import { checkDiscoveryContext, checkedValues, chosenMethod, HOST } from './discovery.ts'
-import { askedIn } from './relay.ts'
+import { attentionIn } from './relay.ts'
 import { Leases } from './leases.ts'
 import { renameBoard } from './rename.ts'
 import { BoardError, BusyError, CancelledError } from './errors.ts'
@@ -312,10 +312,8 @@ export class Backends {
     let out: { device: string, message: string }
     const { notice, done } = this.lab.relay.asking(board, signal)
     try {
-      out = await refresh(route.config, route.target, options, line => {
-        const asked = askedIn(line)
-        if (asked) notice(asked.message, asked.request)
-      }, signal)
+      // Every progress line, not only the ask: the backend also says when the person is done, and that clears it.
+      out = await refresh(route.config, route.target, options, line => attentionIn(notice, line), signal)
     } catch (error) {
       this.lab.kernel.record(lease.holder, board, 'refresh', detail, false, (error as Error).message)
       throw new BoardError('hardware', (error as Error).message)
@@ -516,7 +514,13 @@ export class Backends {
     if (this.discoveries.get(id)?.running) throw new BoardError('conflict', `实验室 ${id} 已经在发现板子`)
     const stop = new AbortController()
     this.findingStops.set(id, stop)
-    const report = (line: string, running = true) => { this.discoveries.set(id, { running, line, at: this.lab.kernel.iso() }); this.lab.kernel.changed(null) }
+    const report = (line: string, running = true) => {
+      this.discoveries.set(id, { running, line, at: this.lab.kernel.iso() })
+      // The same reader as a reset, a refresh and a boot: a search whose method asks a person has its ask shown, and
+      // cleared once the line says they are done. One parser for the backend's words, in one place (`attentionIn`).
+      if (running) attentionIn((message, request) => this.lab.relay.attend(`lab:${id}`, message, request ?? null), line)
+      this.lab.kernel.changed(null)
+    }
     report(start)
     let result: { message: string, found: LabFinding[] }
     const registered: string[] = []

@@ -10,7 +10,7 @@ import type { Firmware } from '../shared/types.ts'
 import { DEFAULT_PACKAGES, takesPackage, type BootFile, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type RunReport } from './backend.ts'
 import { BoardError, CancelledError, isCancelled } from './errors.ts'
 import { firmwareOf, verifiedFirmware } from './firmware.ts'
-import { askedIn } from './relay.ts'
+import { attentionIn } from './relay.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
 
@@ -280,9 +280,8 @@ export class Download {
       const shown = text.replace(/^\s*\[\s*[\d.]+s\]\s*/, '').slice(0, 200)
       this.progressLines.set(board, shown)
       line?.(shown)
-      const asked = askedIn(text)
-      if (asked) this.lab.relay.attend(board, asked.message, asked.request)
-      else if (/: (confirmed by a person|detected )/.test(text)) this.lab.relay.attend(board, null)
+      // The backend's own words for an ask, read in one place (`attentionIn`): this path and a refresh say it alike.
+      attentionIn((message, request) => this.lab.relay.attend(board, message, request ?? null), text)
       this.lab.kernel.changed(board)
     }
   }

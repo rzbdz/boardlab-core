@@ -3,7 +3,7 @@
  * through the board's backend. A backend that needs a person (a reset button pressed by hand) asks through attention,
  * which the page pops up; whoever is at the board confirms.
  */
-import { CHANNEL_ACTIONS, type Channel, type ChannelAction } from './backend.ts'
+import { CHANNEL_ACTIONS, type Channel, type ChannelAction, type Notice } from './backend.ts'
 import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
@@ -17,6 +17,20 @@ export function askedIn(line: string): { message: string, request: string | null
   if (!asked) return null
   const named = asked[1]!.match(/^(.*?)\s*\(request ([0-9a-f]{6,32})\)\s*$/)
   return named ? { message: named[1]!, request: named[2]! } : { message: asked[1]!, request: null }
+}
+
+/** Whether a progress line says the ask a person was doing is over: answered, or seen done by the backend itself. */
+export function askDoneIn(line: string): boolean { return /: (confirmed by a person|detected )/.test(line) }
+
+/**
+ * Read one progress line of a backend for the ask a person is being given, and give it to `notice` (null once it is
+ * done). The backend's own words are read in ONE place, here, so every path that follows a backend's progress — a
+ * reset, a refresh, a boot, a flash — tells the person the same thing.
+ */
+export function attentionIn(notice: Notice, line: string): void {
+  const asked = askedIn(line)
+  if (asked) notice(asked.message, asked.request)
+  else if (askDoneIn(line)) notice(null)
 }
 
 export class Relay {
