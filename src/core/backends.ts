@@ -248,7 +248,7 @@ export class Backends {
     const instance = this.get(board.lab.id)
     const remove = instance.backend.inventory?.remove
     if (!remove) throw new BoardError('invalid', `${board.name} 跟着实验室 ${instance.id} 的设置走：改设备范围或关掉实验室`)
-    if (board.lab.heldBy) throw new BoardError('locked', `${board.name} 在实验室里正被 ${board.lab.heldBy} 使用`)
+    if (board.lab.heldBy) throw new BoardError('locked', `${board.name} 现在由 ${board.lab.heldBy} 直接在实验室主机上占着（不经 boardd）：请先让那边释放`)
     try { await remove(this.config(instance.id), board.lab.device) }
     catch (error) {
       this.lab.kernel.record(actor, board.name, 'remove', instance.id, false, (error as Error).message)
@@ -522,7 +522,7 @@ export class Backends {
     const held = this.heldIn(id, ignore)
     if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，这会复位板子，未开始`)
     const outside = this.onLab(id).find(([name, device]) => device.heldBy && !ignore(name))
-    if (outside) throw new BoardError('locked', `${outside[0]} 在实验室里正被 ${outside[1].heldBy} 使用，这会复位板子，未开始`)
+    if (outside) throw new BoardError('locked', `${outside[0]} 现在由 ${outside[1].heldBy} 直接在实验室主机上占着，这会复位板子，未开始`)
   }
 
   /**

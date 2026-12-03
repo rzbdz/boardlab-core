@@ -218,7 +218,7 @@ export class Locks {
         const behind = queue.length ? `，${queue.length} 人排队` : ''
         // The refusal says how to queue for it: an agent reads the answer and knows its next move.
         throw new BoardError('locked', held ? `${target} 正被 ${held.holder} 使用（${held.purpose}）${behind}。可以排队等它：${this.queueHint(target, purpose)}`
-          : outside ? `${target} 在实验室里正被 ${outside} 使用${behind}。可以排队等它：${this.queueHint(target, purpose)}`
+          : outside ? `${target} 现在由 ${outside} 直接在实验室主机上占着（这个占用在 boardd 之外，也不经过 registry）${behind}。可以排队，等它放开后自动拿到锁：${this.queueHint(target, purpose)}`
             : `${target} 有${behind.replace(/^，/, ' ')}。可以排队等它：${this.queueHint(target, purpose)}`)
       }
       const mine = queue.find(waiter => waiter.holder === holder)

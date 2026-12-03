@@ -14,7 +14,7 @@ export async function pickConsole(client: BoardsClient, holder: string): Promise
     target: { board: board.name, die: board.chips.length > 1 ? chip.die : undefined } as { board: string, die: string | undefined },
     label: `${board.name}${board.chips.length > 1 ? `.${chip.die}` : ''}`,
     where: board.lab ? `${chip.serialPath ?? board.lab.device}` : (chip.serialPath ?? '-'),
-    who: board.lease ? `${board.lease.holder} 在用（${board.lease.purpose}）` : board.lab?.heldBy ? `实验室里 ${board.lab.heldBy} 在用` : '空闲',
+    who: board.lease ? `${board.lease.holder} 在用（${board.lease.purpose}）` : board.lab?.heldBy ? `实验室主机上 ${board.lab.heldBy} 直接占用（不经 boardd）` : '空闲',
     online: chip.online || !!board.lab,
   })))
   if (!items.length) throw new Error('没有板子')

@@ -283,7 +283,7 @@ export class Markets {
       if (soc && board.soc && board.soc.toLowerCase() !== soc) continue
       const mine = board.lease?.holder === holder
       const why = mine ? (board.busy ? `正在${board.busy.label}` : null)
-        : board.lease ? `${board.lease.holder} 在用` : board.lab?.heldBy ? `${board.lab.heldBy} 在实验室里占着` : board.busy ? `正在${board.busy.label}` : null
+        : board.lease ? `${board.lease.holder} 在用` : board.lab?.heldBy ? `${board.lab.heldBy} 在实验室主机上直接占着` : board.busy ? `正在${board.busy.label}` : null
       out.push({ board: board.name, soc: board.soc, mine, free: !mine && !why, why })
     }
     const rank = (target: MarketTarget) => target.mine && !target.why ? 0 : target.free ? 1 : 2

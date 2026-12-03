@@ -443,8 +443,11 @@ describe('remote labs', () => {
     lab.listed[1]!.heldBy = 'carol'
     await svc.backends.sync('lab1')
     expect(svc.boards.get('lab1-sub0-1').lab?.heldBy).toBe('carol')
-    await expect(svc.locks.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/在实验室里正被 carol 使用/)
+    await expect(svc.locks.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/carol 直接在实验室主机上占着/)
     expect((await svc.locks.lock('lab1-sub0-1', 'claude:alice', '调试', { queue: 'join' })).queued).toEqual({ position: 1 })
+    // The refusal says where the holding is (the lab host, not a lease boardd holds) and that queueing is the way:
+    // `steal` and a takeover act on a lease boardd has, and this one does not exist for boardd.
+    await expect(svc.locks.lock('lab1-sub0-1', 'claude:bob', '看看')).rejects.toThrow(/lab1-sub0-1 现在由 carol 直接在实验室主机上占着.*可以排队/)
     lab.leases.delete('sub0-1')
     lab.listed[1]!.heldBy = null
     await svc.backends.sync('lab1')
