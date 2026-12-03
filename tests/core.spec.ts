@@ -1164,6 +1164,47 @@ describe('remote labs', () => {
     await expect(svc.download.build('com260', { holder: 'user:alice' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
+  it('starts a build the way the backend reports, with the options it reports, and refuses what it does not offer', async () => {
+    class WaysLab extends FakeLab {
+      boots: unknown[] = []
+      builds = {
+        methods: async () => [
+          { id: 'ram', title: '内存启动', ready: true },
+          { id: 'media', title: '写进存储', ready: false, why: '这台主机上没有写存储的工具', writes: true },
+          { id: 'partial', title: '只写到 U-Boot', ready: true, writes: true },
+        ],
+        variants: async () => [{ id: 'uboot-only', title: 'u-boot 单独' }],
+        breaks: async () => ['uboot', 'kernel'],
+        boot: async (config: LabConfig, target: BoardTarget, build: unknown) => { this.boots.push({ device: target.device, ...(build as object) }); return 'job boot 8' },
+      }
+    }
+    const lab = new WaysLab()
+    lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-b'] }))
+    const { svc } = labService(lab)
+    await enable(svc)
+    const board = 'lab1-sub0-0'
+    const { token } = await svc.locks.lock(board, 'claude:s1', '启动')
+    const claude = { holder: 'claude:s1', token }
+    // What the page learns before it draws a button: each way, whether it is ready and why not, whether it writes.
+    expect(await svc.backends.buildMethods(board, 'sdk-b')).toEqual([
+      { id: 'ram', title: '内存启动', ready: true },
+      { id: 'media', title: '写进存储', ready: false, why: '这台主机上没有写存储的工具', writes: true },
+      { id: 'partial', title: '只写到 U-Boot', ready: true, writes: true },
+    ])
+    // The default is the first ready way that only loads; a way that is not ready says why; a way the backend has not is refused.
+    expect(await svc.download.build(board, claude, { sdk: 'sdk-b' })).toBe('job boot 8')
+    expect((lab.boots.at(-1) as { method: string }).method).toBe('ram')
+    await expect(svc.download.build(board, claude, { sdk: 'sdk-b', method: 'media' })).rejects.toThrow(/现在不能用：这台主机上没有写存储的工具/)
+    await expect(svc.download.build(board, claude, { sdk: 'sdk-b', method: 'fastboot' })).rejects.toThrow(/没有这种方式：fastboot/)
+    // A variant and a break point the way does not offer are refused; the ones it does reach the backend.
+    await expect(svc.download.build(board, claude, { sdk: 'sdk-b', variant: 'nope' })).rejects.toThrow(/没有 variant nope/)
+    await expect(svc.download.build(board, claude, { sdk: 'sdk-b', brk: 'spl' })).rejects.toThrow(/不能停在 spl/)
+    expect(await svc.download.build(board, claude, { sdk: 'sdk-b', method: 'partial', variant: 'uboot-only', brk: 'uboot' })).toBe('job boot 8')
+    expect(lab.boots.at(-1)).toEqual({ device: 'sub0-0', sdk: 'sdk-b', method: 'partial', variant: 'uboot-only', brk: 'uboot', bootArgs: null })
+    // The run is the way's: its title in the record, and a run's own line while it goes.
+    expect(svc.boards.detail(board).actions[0]).toMatchObject({ kind: 'flash', title: '只写到 U-Boot', detail: 'sdk-b partial uboot-only 停在 uboot' })
+  })
+
   it('flashes a lab board with a package from a link or a file sent to boardd, busy until it ends, under the lock', async () => {
     class PackageLab extends FakeLab {
       flashed: unknown[] = []

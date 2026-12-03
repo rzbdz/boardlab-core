@@ -4,7 +4,8 @@
  * offers is the same three things, a relay to reset boards, a USB download path and a serial port; the rest is optional
  * and the core offers it only for backends that have it.
  */
-import type { BootMark, Channel as WireChannel, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan, LabFields, LogRange } from '../shared/types.ts'
+import type { BootMark, BuildMethod, Channel as WireChannel, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan, LabFields, LogRange } from '../shared/types.ts'
+export type { BuildMethod } from '../shared/types.ts'
 import type { ConsoleSession } from './console.ts'
 import type { DebugCapability } from './debug.ts'
 
@@ -362,14 +363,28 @@ export interface PackageKinds { schemes: string[], suffixes: string[] }
 export interface RunReport { handle(handle: string): void }
 
 export interface BuildsCapability {
+  /** The ways this backend starts a board from a build (an SDK's load and flash, say); absent: the backend keeps the
+   *  contract's two (a `boot` whose `method` is `load` or `download`). */
+  methods?(config: LabConfig, sdk: string): Promise<BuildMethod[]>
   /**
-   * A `bootArgs` string is the kernel command line for this boot alone, overriding what the backend's boot method
-   * carries by default (a person adds `maxcpus=1` or a `dyndbg` term without editing the SDK's configuration).
-   * `brk` stops the boot at a break point.
+   * Start a board from a named build, in the way `method` names (`BuildMethod.id`). A `bootArgs` string is the kernel
+   * command line for this boot alone, overriding what the way carries by default (a person adds `maxcpus=1` or a
+   * `dyndbg` term without editing the SDK's configuration). `variant` is one of the way's variants, when it has any.
    */
-  boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: 'load' | 'download', variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: Progress, signal?: AbortSignal, report?: RunReport): Promise<string>
-  /** Where an SDK's boot recipe can stop early (`breaker: NAME` in the recipe), for debugging one stage on its own. */
-  breaks?(config: LabConfig, sdk: string): Promise<{ load: string[], download: string[] }>
+  boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: Progress, signal?: AbortSignal, report?: RunReport): Promise<string>
+  /**
+   * Where a build's way can stop early (`breaker: NAME` in the recipe), for debugging one stage on its own: the steps a
+   * person may choose to stop at, in the backend's words. `method` is the way's id (a backend with no `methods` gets
+   * the contract's `load` or `download`). `brk` in `boot` names one of them.
+   */
+  breaks?(config: LabConfig, sdk: string, method?: string): Promise<string[]>
+  /**
+   * The variants of a build's way (a person may choose one): id and title. Absent or empty: none.
+   */
+  variants?(config: LabConfig, sdk: string, method?: string): Promise<Array<{ id: string, title: string, about?: string | null }>>
+  /** The tools this backend can write a package with, when it can choose; absent: the backend picks, and a person
+   *  names none. The core never runs one; it only offers what the backend reports. */
+  flashers?(config: LabConfig, target: BoardTarget): Promise<Array<{ id: string, title: string, ready?: boolean, why?: string | null }>>
   /**
    * For a backend that can flash a whole package (an image archive its flasher writes to the board's storage): write
    * `pkg` to the board, reporting progress lines (some with `NN%`). `signal` aborts it, for a backend that can stop.

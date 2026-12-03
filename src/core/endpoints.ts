@@ -226,17 +226,34 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       handle: ({ body, caller }) => cancel(required(body.board, 'board'), caller.holder, body),
     },
     {
-      method: 'GET', path: '/api/boot/breaks', about: '一个 SDK 的启动流程可以在哪停下（recipe 里的 breaker），调试 U-Boot、内核时用',
-      handle: ({ query }) => {
-        const name = named(query.get('board')), sdk = required(query.get('sdk'), 'sdk')
-        const route = lab.backends.route(name), breaks = route.backend.builds?.breaks
-        if (!breaks) return { load: [], download: [] }
-        return breaks(route.config, sdk)
+      method: 'GET', path: '/api/boot/methods', about: '一个 SDK 的启动方式，由后端报告：每种方式的 id、名字、能不能用、是不是写存储（页面按它画按钮，CLI 按它校验 --method）',
+      handle: ({ query }) => lab.backends.buildMethods(named(query.get('board')), required(query.get('sdk'), 'sdk')).then(methods => ({ methods: methods ?? [] })),
+    },
+    {
+      method: 'GET', path: '/api/boot/options', about: '一个 SDK 的某种启动方式可以选的：停在哪（recipe 里的 breaker）和 variant，由后端报告',
+      handle: async ({ query }) => {
+        const name = named(query.get('board')), sdk = required(query.get('sdk'), 'sdk'), method = optional(query.get('method')) ?? undefined
+        return lab.backends.bootOptions(name, sdk, method)
       },
     },
-    { method: 'POST', path: '/api/boot/sdk', about: '用 SDK 的构建启动（load）或刷机（download）', handle: async ({ body, caller }) => {
-        const name = board(body), method = body.method === 'download' ? 'download' : 'load'
-        return { output: await doing(name, 'boot', method === 'download' ? '刷机中' : '启动中', caller.holder, body, (signal, line, context) => lab.download.build(name, who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method, variant: optional(body.variant), brk: optional(body.brk), bootArgs: optional(body.bootArgs) }, signal, line, context), true, 'build') }
+    {
+      // The old two-method form, for a page loaded before `/api/boot/options`.
+      method: 'GET', path: '/api/boot/breaks', about: '（旧）一个 SDK 的 load 和 download 各自能在哪停下',
+      handle: async ({ query }) => ({ load: (await lab.backends.bootOptions(named(query.get('board')), required(query.get('sdk'), 'sdk'), 'load')).breaks, download: [] }),
+    },
+    {
+      method: 'GET', path: '/api/flash/tools', about: '这块板子的后端能用哪些工具写刷机包（只报后端知道的；留空时由后端自己选）',
+      handle: async ({ query }) => ({ tools: await lab.backends.flashers(named(query.get('board'))) }),
+    },
+    { method: 'POST', path: '/api/boot/sdk', about: '用 SDK 的构建启动板子（method：后端报告的方式 id，例如 load、download），variant、brk、bootArgs 由 /api/boot/options 报告', handle: async ({ body, caller }) => {
+        const name = board(body)
+        // What the run shows while it goes: the way's own title when the backend reports one, else the two the
+        // contract's `boot` has always had.
+        const methods = await lab.backends.buildMethods(name, required(body.sdk, 'sdk'))
+        const method = typeof body.method === 'string' && body.method ? body.method : methods?.find(item => item.ready)?.id ?? methods?.[0]?.id ?? 'load'
+        const way = methods?.find(item => item.id === method)
+        const label = way ? `${way.title}中` : method === 'download' ? '刷机中' : '启动中'
+        return { output: await doing(name, way?.writes ? 'flash' : 'boot', label, caller.holder, body, (signal, line, context) => lab.download.build(name, who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method, variant: optional(body.variant), brk: optional(body.brk), bootArgs: optional(body.bootArgs) }, signal, line, context), true, 'build') }
       },
     },
     {

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import type { Firmware } from '../shared/types.ts'
-import { DEFAULT_PACKAGES, takesPackage, type BootFile, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type Progress, type RunReport } from './backend.ts'
+import { DEFAULT_PACKAGES, takesPackage, type BootFile, type BuildMethod, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type Progress, type RunReport } from './backend.ts'
 import { BoardError, CancelledError, isCancelled } from './errors.ts'
 import { firmwareOf, verifiedFirmware } from './firmware.ts'
 import type { BoardLab } from './lab.ts'
@@ -156,32 +156,46 @@ export class Download {
   }
 
   /**
-   * Boot a board with a named build: from RAM (`load`) or by flashing it (`download`). The backend gets the build to the
-   * board itself (a board host pulls it from its build server), so nothing passes through here.
+   * Boot a board with a named build, in one of the ways its backend reports (`BuildMethod`: a RAM load, a flash, the
+   * backend's own way); a backend that reports none keeps the contract's `load` and `download`. The backend gets the
+   * build to the board itself (a board host pulls it from its build server), so nothing passes through here.
    */
-  async build(board: string, caller: Caller, input: { sdk: string, method?: 'load' | 'download', variant?: string | null, brk?: string | null, bootArgs?: string | null }, signal?: AbortSignal, line?: (text: string) => void, report?: RunReport): Promise<string> {
+  async build(board: string, caller: Caller, input: { sdk: string, method?: string, variant?: string | null, brk?: string | null, bootArgs?: string | null }, signal?: AbortSignal, line?: (text: string) => void, report?: RunReport): Promise<string> {
     const lease = this.lab.locks.authorize(board, caller)
     const route = this.lab.backends.route(board)
     const builds = route.backend.builds
     if (!builds) throw new BoardError('invalid', `${board} 所在的后端 ${route.id} 不能用 SDK 启动板子；用 boardlab boot ${board} <文件>… 从文件启动`)
     if (!NAME.test(input.sdk)) throw new BoardError('invalid', `SDK 名不合法：${input.sdk}`)
-    if (input.variant && !NAME.test(input.variant)) throw new BoardError('invalid', `variant 不合法：${input.variant}`)
-    if (input.brk && !NAME.test(input.brk)) throw new BoardError('invalid', `break point 不合法：${input.brk}`)
-    const method = input.method ?? 'load'
+    // The way the backend starts it: what it reports, checked here; a backend that reports none keeps the two the
+    // contract's own `boot` has always had (load from memory, download to storage).
     const known = this.lab.backends.builds(board)
     if (known.length && !known.includes(input.sdk)) throw new BoardError('invalid', `${board} 不能跑 SDK ${input.sdk}（可以：${known.join('、')}）`)
-    // The record's title says what kind of operation it was; its detail only the parts a person needs to tell this
-    // boot from the same SDK's usual one.
+    const methods = await this.lab.backends.buildMethods(board, input.sdk)
+    const method = input.method ?? methods?.find(item => item.ready)?.id ?? methods?.[0]?.id ?? 'load'
+    const way = methods ? methods.find(item => item.id === method) : null
+    if (methods && !way) throw new BoardError('invalid', `这个 SDK 没有这种方式：${method}（有：${methods.map(item => `${item.id}（${item.title}）`).join('、') || '没有'}）`)
+    if (way && !way.ready) throw new BoardError('invalid', `${input.sdk} 的 ${way.title}现在不能用${way.why ? `：${way.why}` : ''}`)
+    // A variant and a break point are checked against what the backend offers for this way.
+    if (input.variant && !NAME.test(input.variant)) throw new BoardError('invalid', `variant 不合法：${input.variant}`)
+    if (input.brk && !NAME.test(input.brk)) throw new BoardError('invalid', `break point 不合法：${input.brk}`)
+    if (input.variant || input.brk) {
+      const options = await this.lab.backends.bootOptions(board, input.sdk, method), where = wayTitle(way, method)
+      if (input.variant && options.variants.length && !options.variants.some(item => item.id === input.variant)) throw new BoardError('invalid', `${input.sdk} 的 ${where}没有 variant ${input.variant}（有：${options.variants.map(item => item.id).join('、')}）`)
+      if (input.brk && options.breaks.length && !options.breaks.includes(input.brk)) throw new BoardError('invalid', `${input.sdk} 的 ${where}不能停在 ${input.brk}（可以：${options.breaks.join('、')}）`)
+    }
+    // The record's title says what kind of operation it was (a way that writes the board is a flash); its detail only
+    // the parts a person needs to tell this boot from the same SDK's usual one.
     const args = input.bootArgs?.trim()
-    const title = method === 'download' ? '刷机' : '内存启动'
-    const detail = `${input.sdk}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}${args ? ` 参数 ${args.length > 60 ? `${args.slice(0, 57)}…` : args}` : ''}`
+    const title = wayTitle(way, method)
+    const kind = way ? way.writes ? 'flash' : 'boot' : method === 'download' ? 'flash' : 'boot'
+    const detail = `${input.sdk}${methods && methods.length > 1 ? ` ${method}` : ''}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}${args ? ` 参数 ${args.length > 60 ? `${args.slice(0, 57)}…` : args}` : ''}`
     try {
       const output = await builds.boot(route.config, route.target, { sdk: input.sdk, method, variant: input.variant ?? null, brk: input.brk ?? null, bootArgs: input.bootArgs ?? null }, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, true, null, null, { title })
+      this.lab.kernel.record(lease.holder, board, kind, detail, true, null, null, { title })
       return output
     } catch (error) {
       const failure = failed(error, signal, `${input.sdk} ${title}没有成功：`)
-      this.lab.kernel.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, false, failure.message, null, { title })
+      this.lab.kernel.record(lease.holder, board, kind, detail, false, failure.message, null, { title })
       throw failure
     } finally { this.ended(board) }
   }
@@ -295,6 +309,9 @@ export class Download {
     this.unknown(board)
   }
 }
+
+/** What a way is called: the backend's title for it, or the contract's own two names when it reports none. */
+function wayTitle(way: BuildMethod | null | undefined, method: string) { return way?.title ?? (method === 'download' ? '刷机' : '内存启动') }
 
 /** A cancelled run ends here, before its next step. */
 function stopped(signal?: AbortSignal) {

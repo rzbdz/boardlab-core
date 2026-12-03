@@ -455,6 +455,19 @@ export interface FlashPreset {
  */
 export interface FlashPlan { package: string, media: FlashMedium[], partial: boolean, presets?: FlashPreset[], notes: string[] }
 
+/**
+ * A way a board's backend starts it from a named build (an SDK), as the backend reports it: its id (what `--method`
+ * names), what it is called, whether it can do it now and why not, and whether it writes the board's storage.
+ */
+export interface BuildMethod {
+  id: string
+  title: string
+  about?: string | null
+  ready: boolean
+  why?: string | null
+  writes?: boolean
+}
+
 /** A relay, button or line wired to a board, as its backend's relay controller names it (`<board>/power`). */
 export interface Channel {
   id: string

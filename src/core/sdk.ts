@@ -20,7 +20,7 @@ export type { ImageMarket, MarketFound, MarketImage, MarketKind, MarketSetup } f
 export { JUMP, CHANNEL_ACTIONS, noticing } from './backend.ts'
 export { isHuman, HOLDER, BOARD_NAME, str, stripAnsi } from './text.ts'
 export type { Row } from './text.ts'
-export type { Ask, Backend, BoardTarget, LabConfig, LabDevice, LabFinding, LabHolder, LabNews, LabSlots, LogQuery, LogRange, Notice, Progress, RunReport } from './backend.ts'
+export type { Ask, Backend, BoardTarget, BuildMethod, LabConfig, LabDevice, LabFinding, LabHolder, LabNews, LabSlots, LogQuery, LogRange, Notice, Progress, RunReport } from './backend.ts'
 export type { ConsoleSession, ConsoleHello } from './console.ts'
 export type { LabKind } from './backends.ts'
 export type { Settings, Kernel } from './kernel.ts'

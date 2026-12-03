@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Board, DiscoveryContext, DiscoveryMethod, DiscoveryValues, LabPorts, LabSettings, Proposal } from '../shared/types.ts'
-import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, noticing, type Backend, type BoardTarget, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots, type Progress } from './backend.ts'
+import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, noticing, type Backend, type BoardTarget, type BuildMethod, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots, type Progress } from './backend.ts'
 import { transaction } from './db.ts'
 import { checkDiscoveryContext, checkedValues, chosenMethod, HOST } from './discovery.ts'
 import { customValues, labConfig, missingLabels, readableValues, savedFields } from './labfields.ts'
@@ -255,11 +255,22 @@ export class Backends {
   /** What the SDK builds a board's backend can boot it with, as last listed (empty: any, or unknown). */
   builds(board: string): string[] { return this.devices.get(board)?.sdks ?? [] }
 
-  /**
-   * Before a board leaves the list: a backend with a registry of its own forgets it there; boards of other listing
-   * backends follow the listing and cannot be removed by hand. Returns what to log about it. The lab's lease goes back
-   * first (`giveBack`); the caller deletes the row after this.
-   */
+  /** What a backend reports about builds; empty when it says nothing, and the core keeps the contract's own two. */
+  async buildMethods(board: string, sdk: string): Promise<BuildMethod[] | null> {
+    const { config, backend } = this.route(board), builds = backend.builds
+    return builds?.methods ? builds.methods(config, sdk) : null
+  }
+  async bootOptions(board: string, sdk: string, method?: string) {
+    const { config, backend } = this.route(board), builds = backend.builds
+    return { breaks: builds?.breaks ? await builds.breaks(config, sdk, method) : [], variants: builds?.variants ? await builds.variants(config, sdk, method) : [] }
+  }
+  flashers(board: string) {
+    const { config, target, backend } = this.route(board), builds = backend.builds
+    return builds?.flashers ? builds.flashers(config, target) : []
+  }
+
+  /** Before a board leaves the list: a backend with a registry of its own forgets it there; boards of other listing
+   *  backends follow the listing and cannot be removed by hand. The lab's lease goes back first (`giveBack`). */
   async release(actor: string, board: Board): Promise<string | null> {
     if (!board.lab) return null
     const instance = this.get(board.lab.id)
@@ -628,9 +639,8 @@ export class Backends {
   async ports(id: string, options: { fresh?: boolean } = {}): Promise<LabPorts> {
     if (!this.configurable(id).backend.ports) throw new BoardError('invalid', `实验室 ${id} 不列空闲端口`)
     const known = this.portCache.get(id)
-    const stale = !known?.at || this.lab.kernel.now() - Date.parse(known.at) > PORTS_FRESH_MS
     if (options.fresh) await this.refreshPorts(id)
-    else if (stale) void this.refreshPorts(id)
+    else if (!known?.at || this.lab.kernel.now() - Date.parse(known.at) > PORTS_FRESH_MS) void this.refreshPorts(id)
     const now = this.portCache.get(id)
     return { hosts: now?.hosts ?? [], at: now?.at ?? null, refreshing: this.portRuns.has(id), error: now?.error ?? null }
   }
@@ -641,18 +651,11 @@ export class Backends {
     if (running) return running
     const run = (async () => {
       const previous = this.portCache.get(id)
-      try {
-        const hosts = await this.configurable(id).backend.ports!.list(this.config(id))
-        this.portCache.set(id, { hosts, at: this.lab.kernel.iso(), error: null })
-      } catch (error) {
-        this.portCache.set(id, { hosts: previous?.hosts ?? [], at: previous?.at ?? null, error: (error as Error).message })
-      } finally {
-        this.portRuns.delete(id)
-        this.lab.kernel.emit({ type: 'lab-ports', lab: id })
-      }
+      try { const hosts = await this.configurable(id).backend.ports!.list(this.config(id)); this.portCache.set(id, { hosts, at: this.lab.kernel.iso(), error: null }) }
+      catch (error) { this.portCache.set(id, { hosts: previous?.hosts ?? [], at: previous?.at ?? null, error: (error as Error).message }) }
+      finally { this.portRuns.delete(id); this.lab.kernel.emit({ type: 'lab-ports', lab: id }) }
     })()
-    this.portRuns.set(id, run)
-    this.lab.kernel.emit({ type: 'lab-ports', lab: id })
+    this.portRuns.set(id, run); this.lab.kernel.emit({ type: 'lab-ports', lab: id })
     return run
   }
   // ---------- listing and news ----------
@@ -662,14 +665,10 @@ export class Backends {
     for (const lab of this.labSettings().filter(item => item.enabled)) await this.sync(lab.id).catch(() => {})
   }
 
-  /**
-   * Follow the news of every enabled instance that has any, and stop following disabled ones. Runs at every sync, so a
-   * stream that ended is picked up again within a minute.
-   */
+  /** Follow the news of every enabled instance that has any, and stop following disabled ones (runs at every sync). */
   follow() {
     for (const lab of this.labSettings()) {
-      const { backend } = this.get(lab.id)
-      const running = this.watches.get(lab.id)
+      const { backend } = this.get(lab.id), running = this.watches.get(lab.id)
       if (!lab.enabled || !backend.news) { if (running) { running(); this.watches.delete(lab.id) } continue }
       if (running) continue
       let config: LabConfig

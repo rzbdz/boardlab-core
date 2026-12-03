@@ -334,7 +334,7 @@ const commands: Command[] = [
   {
     name: 'boot',
     usage: [
-      'boot <board> --sdk <SDK> [--method load|download] [--variant V] [--break 名字]\t后端能取构建产物的板子用 SDK 的产物内存启动或刷机，板子所在主机自己去构建服务器取',
+      'boot <board> --sdk <SDK> [--method <方式>] [--variant V] [--break 名字]\t用 SDK 的产物启动或刷机，方式由后端报告（load、download 或它自己的），板子所在主机自己去构建服务器取',
       'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> fsbl u-boot-opensbi <Image.itb>',
       '（boot、flash：Ctrl-C 只是不再跟着看，操作在 boardd 里继续，用 boardlab cancel <board> 停下它；--cancel-on-interrupt 让 Ctrl-C 直接取消；boardd 中途重启时操作不丢，命令行会重新连上并跟到它结束，按它的结果退出）',
     ],
@@ -348,7 +348,7 @@ const commands: Command[] = [
       'flash <board> <包> --plan\t只看这个包会写什么：各介质和分区，哪些能单独刷；不碰板子',
       'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的，或 plan 里 presets 的一个：--preset <名字>）；--reset 刷完复位，从刚写的系统启动',
       'flash <board> <包> --preset <名字>\t按后端给出的选择刷（boardlab flash <board> <包> --plan 列出 presets 和各自写哪里）',
-      'flash <board> --sdk <SDK> [--variant V]\t用 SDK 的产物刷机，同 boot --sdk <SDK> --method download',
+      'flash <board> --sdk <SDK> [--variant V]\t用 SDK 的产物刷机：走这个后端写存储的那种方式，同 boot --sdk <SDK> --method <方式>',
       'boot|flash <board> --sdk <SDK> --boot-args <参数>\t只改这一次启动的内核命令行（例如 maxcpus=1 \'dyndbg=… …\'），不改 SDK 的启动配置；值以 - 开头时写成 --boot-args=<参数>',
     ],
     run: context => boot(context, 'flash'),
@@ -459,9 +459,18 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
     return out(result, () => console.log(result.output))
   }
   if (flag('sdk') || command === 'flash') {
-    const method = command === 'flash' || flag('method') === 'download' ? 'download' : 'load'
-    if (!json) console.error(`${board}：${method === 'download' ? '刷机' : '内存启动'} ${flag('sdk')}，板子所在主机自己从构建服务器取产物…`)
-    const result = await client.bootSdk(board, { sdk: flag('sdk')!, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token())
+    const sdk = flag('sdk')!
+    // The ways the board's backend starts a build, as it reports them: a person's --method must be one of them, and
+    // `flash --sdk` takes the one that writes the board. A backend that reports none keeps the contract's two.
+    const methods = (await client.bootMethods(board, sdk)).methods
+    const writer = methods.find(item => item.writes)?.id
+    const asked = flag('method')
+    const method = asked ?? (command === 'flash' ? writer ?? 'download' : methods.find(item => item.ready && !item.writes)?.id ?? 'load')
+    const way = methods.find(item => item.id === method)
+    if (methods.length && !way) throw new Error(`${board} 的 ${sdk} 没有这种方式：${method}（有：${methods.map(item => `${item.id}（${item.title}${item.ready ? '' : `，${item.why ?? '现在不能用'}`}）`).join('、')}）`)
+    if (way && !way.ready) throw new Error(`${sdk} 的 ${way.title}现在不能用${way.why ? `：${way.why}` : ''}`)
+    if (!json) console.error(`${board}：${way?.title ?? (method === 'download' ? '刷机' : '内存启动')} ${sdk}，板子所在主机自己从构建服务器取产物…`)
+    const result = await client.bootSdk(board, { sdk, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token())
     return out(result, () => console.log(result.output))
   }
   const files = args.slice(1)

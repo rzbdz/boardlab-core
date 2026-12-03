@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
+  BoardChannels, BoardDetail, BuildMethod, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
 } from './types.ts'
 
 export const DEFAULT_PORT = 38127
@@ -467,9 +467,14 @@ export class BoardsClient {
   log(board: string, die?: string, lines = 200) { return this.call<{ lines: string[] }>('GET', `/api/log?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}&lines=${lines}`) }
   stage(board: string, firmware: string, die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/stage', { board, firmware, die, token }) }
   boot(board: string, files: string[], die?: string, token?: string | null) { return this.startRun('/api/boot', { board, files, die, token }) }
-  bootSdk(board: string, input: { sdk: string, method?: 'load' | 'download', variant?: string, brk?: string, bootArgs?: string }, token?: string | null) { return this.startRun('/api/boot/sdk', { board, ...input, token }) }
+  bootSdk(board: string, input: { sdk: string, method?: string, variant?: string, brk?: string, bootArgs?: string }, token?: string | null) { return this.startRun('/api/boot/sdk', { board, ...input, token }) }
   /** Where an SDK's recipe can stop early (empty when the backend has no break points). */
-  breaks(board: string, sdk: string) { return this.call<{ load: string[], download: string[] }>('GET', `/api/boot/breaks?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`) }
+  /** The ways a board can boot an SDK, as its backend reports them (`BuildMethod`). */
+  bootMethods(board: string, sdk: string) { return this.call<{ methods: BuildMethod[] }>('GET', `/api/boot/methods?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`) }
+  /** What a way offers: where it can stop early, and its variants. */
+  bootOptions(board: string, sdk: string, method?: string) { return this.call<{ breaks: string[], variants: Array<{ id: string, title: string, about?: string | null }> }>('GET', `/api/boot/options?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}${method ? `&method=${encodeURIComponent(method)}` : ''}`) }
+  /** The tools a board's backend can write a package with (empty: it picks one). */
+  flashTools(board: string) { return this.call<{ tools: Array<{ id: string, title: string, ready?: boolean, why?: string | null }> }>('GET', `/api/flash/tools?board=${encodeURIComponent(board)}`) }
   /** Agents waiting for a person to let go of a board. */
   yields() { return this.call<Array<{ id: string, board: string, holder: string, purpose: string, owner: string, at: string, until: string }>>('GET', '/api/yields') }
   /** Answer one: `yield` lets the agent have the board now, `deny` keeps it. */
