@@ -49,7 +49,7 @@ export interface LabDevice {
   serialPort: string | null
   /** The backend's serial reader has the port open; consoles need it. */
   serialConnected: boolean
-  /** Its download port, in the `3-2.3` form `fastboot -s usb:` takes. */
+  /** Its download port, in the `3-2.3` form the download tool's `usb:` selection takes. */
   downloadUsbPath: string | null
   /** The backend can debug it (see `debug`): the provider's name, its title and what it offers. */
   debug?: { provider: string, title?: string, kinds: string[] } | null

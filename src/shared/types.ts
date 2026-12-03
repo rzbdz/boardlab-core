@@ -441,7 +441,7 @@ export interface Channel {
   id: string
   /** Its role on the board (`reset`, `power`, `boot`). */
   label: string
-  /** `relay`, `button` or `gpio`. */
+  /** What kind of thing it is, in its controller's words (`relay`, `button`, a line). */
   kind: string
   /** As the controller reads it now (`on`, `off`, `pressed`, …), when it can. */
   state: string | null
