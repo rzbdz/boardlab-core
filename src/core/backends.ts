@@ -281,8 +281,8 @@ export class Backends {
         if (next !== token) this.lab.kernel.db.prepare('UPDATE boards SET lab_token=? WHERE name=?').run(next, board)
       } catch (failure) { error = (failure as Error).message }
     } else if (token) {
-      try { await lease.give(route.config, route.target.device, token) } catch {}
-      this.lab.kernel.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board)
+      // A failed give keeps the token for the next sync, or the lab's lease is left held with nobody to release it.
+      try { await lease.give(route.config, route.target.device, token); this.lab.kernel.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board) } catch (failure) { error = (failure as Error).message }
     }
     if (error) this.leaseErrors.set(board, error); else this.leaseErrors.delete(board)
     if (error !== before) {
@@ -778,9 +778,9 @@ export class Backends {
     status(true, message)
     if (listing() !== before) this.lab.kernel.record(actor, null, 'lab-sync', id, true, message)
     if (listing() !== before || known() !== beforeStatus) this.lab.kernel.changed(null)
-    // Keep backend leases alive (a run that outlived its lock keeps one); hand released boards to the queue.
+    // Keep backend leases alive (a run that outlived its lock keeps one), retry a failed give or take, release ids.
     for (const name of listed) {
-      if (this.lab.locks.held(name) || this.lab.kernel.occupied(name)) await this.lab.locks.settle(name)
+      if (this.leaseErrors.has(name) || this.route(name).target.lease || this.lab.locks.held(name) || this.lab.kernel.occupied(name)) await this.lab.locks.settle(name)
       if (!this.lab.locks.held(name) && this.lab.locks.queue(name).length) this.lab.locks.promote(name)
     }
   }
