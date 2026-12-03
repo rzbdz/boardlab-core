@@ -1246,6 +1246,8 @@ describe('remote labs', () => {
     expect(lab.boots.at(-1)).toEqual({ device: 'sub0-0', sdk: 'sdk-b', method: 'partial', variant: 'uboot-only', brk: 'uboot', bootArgs: null })
     // The run is the way's: its title in the record, and a run's own line while it goes.
     expect(svc.boards.detail(board).actions[0]).toMatchObject({ kind: 'flash', title: '只写到 U-Boot', detail: 'sdk-b partial uboot-only 停在 uboot' })
+    // The legacy page's breaks are the default way's, whatever the backend calls it (not a made-up `load`).
+    expect(await Promise.resolve(svc.api.match('GET', '/api/boot/breaks')!.endpoint.handle({ body: {}, query: new URLSearchParams({ board, sdk: 'sdk-b' }), params: {}, caller: { holder: 'claude:s1', local: true }, signal: new AbortController().signal, upload: null }))).toEqual({ load: ['uboot', 'kernel'], download: [] })
   })
 
   it('flashes a lab board with a package from a link or a file sent to boardd, busy until it ends, under the lock', async () => {

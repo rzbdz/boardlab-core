@@ -237,9 +237,14 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       },
     },
     {
-      // The old two-method form, for a page loaded before `/api/boot/options`.
-      method: 'GET', path: '/api/boot/breaks', about: '（旧）一个 SDK 的 load 和 download 各自能在哪停下',
-      handle: async ({ query }) => ({ load: (await lab.backends.bootOptions(named(query.get('board')), required(query.get('sdk'), 'sdk'), 'load')).breaks, download: [] }),
+      // The old two-method form, for a page loaded before `/api/boot/options`: the way `boot` takes when none is asked.
+      method: 'GET', path: '/api/boot/breaks', about: '（旧）一个 SDK 的默认启动方式能在哪停下；新代码用 /api/boot/options',
+      handle: async ({ query }) => {
+        const name = named(query.get('board')), sdk = required(query.get('sdk'), 'sdk')
+        const methods = await lab.backends.buildMethods(name, sdk)
+        const way = methods?.find(item => item.ready && !item.writes)?.id ?? methods?.find(item => item.ready)?.id ?? (methods ? null : 'load')
+        return { load: way ? (await lab.backends.bootOptions(name, sdk, way)).breaks : [], download: [] }
+      },
     },
     {
       method: 'GET', path: '/api/flash/tools', about: '这块板子的后端能用哪些工具写刷机包（只报后端知道的；留空时由后端自己选）',
