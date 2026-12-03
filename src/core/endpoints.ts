@@ -111,7 +111,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
 
     // ---------- locks ----------
     { method: 'POST', path: '/api/lock', about: '拿锁（queue: join 排队，wait 等到拿到）', handle: ({ body, caller, signal }) => lab.locks.lock(board(body), caller.holder, String(body.purpose ?? ''), { queue: body.queue === 'join' || body.queue === 'wait' ? body.queue : 'none', signal }) },
-    { method: 'POST', path: '/api/unlock', about: '放锁', handle: async ({ body, caller }) => ({ leaseErrors: await lab.locks.release(board(body), who(caller.holder, body)) }) },
+    { method: 'POST', path: '/api/unlock', about: '放锁（还回实验室的租约；lab 说它停下什么时带 sessions）', handle: async ({ body, caller }) => { const leaseErrors = await lab.locks.release(board(body), who(caller.holder, body)); return leaseErrors.length ? { leaseErrors } : {} } },
     { method: 'GET', path: '/api/yields', about: 'AI 在等你让出的板子（只列出你能回答的：你拿着锁的那些）', handle: ({ caller }) => lab.locks.yieldsList(caller.holder) },
     {
       method: 'POST', path: '/api/yields', about: '回答 AI 的让出请求：board、action=yield（让出）或 deny（继续用）；只有拿锁的人能答',

@@ -33,13 +33,15 @@ export class Leases {
    * left to the lab's own expiry; the token goes with the row.
    */
   async giveBack(board: string): Promise<void> {
-    const { kernel, route: at } = this.host
+    const { kernel, locks, route: at } = this.host
     let route: Route
     try { route = at(board) } catch { return }
     const token = route.target.lease
     if (!token || !route.backend.lease || !route.isBoard) return
-    try { await route.backend.lease.give(route.config, route.target.device, token) }
-    catch (error) { kernel.record('boardd', board, 'lab-lease', route.id, false, `离开列表前没有还回租约：${(error as Error).message}`) }
+    try {
+      const out = await route.backend.lease.give(route.config, route.target.device, token)
+      if (out && Array.isArray(out.sessions) && out.sessions.length) locks.stoppedSessions(board, out.sessions.map(String))
+    } catch (error) { kernel.record('boardd', board, 'lab-lease', route.id, false, `离开列表前没有还回租约：${(error as Error).message}`) }
   }
 
   /** Make a board's backend lease follow its lock: held for the holder (renewed, renamed on handover or steal) while
@@ -67,7 +69,12 @@ export class Leases {
       } catch (failure) { error = (failure as Error).message }
     } else if (token) {
       // A failed give keeps the token for the next sync, or the lab's lease is left held with nobody to release it.
-      try { await lease.give(route.config, route.target.device, token); kernel.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board) } catch (failure) { error = (failure as Error).message }
+      try {
+        const out = await lease.give(route.config, route.target.device, token)
+        // What the backend stopped with the lease (a console, a debug server): the board's lock's end tells the person.
+        if (out && Array.isArray(out.sessions) && out.sessions.length) locks.stoppedSessions(board, out.sessions.map(String))
+        kernel.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board)
+      } catch (failure) { error = (failure as Error).message }
     }
     if (error) this.errors.set(board, error); else this.errors.delete(board)
     if (error !== before) {

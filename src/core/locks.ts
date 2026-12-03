@@ -45,6 +45,8 @@ export class Locks {
   private readonly occupants: Array<(target: string) => string | null> = []
   private readonly followers: LockFollower[] = []
   private readonly endings: Array<(target: string) => void> = []
+  /** What a backend's lease give stopped, by board, until it is taken (`takeStopped`): the end of a lock is reported. */
+  private readonly stopped = new Map<string, string[]>()
   private readonly runs = new Map<string, { tail: Promise<string | null>, waiting: Promise<string | null> | null }>()
   /** Each board a person is stepping in on (see TAKEOVER): who, and the token of the one operation given to them. */
   private readonly takes = new Map<string, { holder: string, token: string }>()
@@ -127,6 +129,29 @@ export class Locks {
   private drop<T>(list: T[], item: T) { const at = list.indexOf(item); if (at >= 0) list.splice(at, 1) }
   /** Called once a lease on the target ended. */
   onEnd(listener: (target: string) => void) { this.endings.push(listener) }
+
+  /**
+   * A backend's lease give ended these sessions (a console, a debug server): kept for the board until its end is
+   * reported, then announced as `sessions-stopped` so a person hears what letting go of the board stopped.
+   */
+  stoppedSessions(target: string, sessions: string[]) {
+    if (!sessions.length) return
+    this.stopped.set(target, [...this.stopped.get(target) ?? [], ...sessions])
+    this.announceStopped(target)
+  }
+
+  /** The sessions a give stopped on the target, taken once (a caller that reports them itself). */
+  takeStopped(target: string): string[] {
+    const sessions = this.stopped.get(target) ?? []
+    this.stopped.delete(target)
+    return sessions
+  }
+
+  /** Announce what a give stopped on the target and forget it: one event, whoever reports it (a page shows it). */
+  private announceStopped(target: string) {
+    const sessions = this.takeStopped(target)
+    if (sessions.length) this.k.emit({ type: 'sessions-stopped', board: target, sessions })
+  }
 
   // ---------- reads ----------
 
@@ -400,7 +425,11 @@ export class Locks {
     // What the holder was doing on the board stops holding it up for whoever comes next.
     this.k.leaseEnded(lease.id)
     const row = this.k.db.prepare('SELECT board FROM leases WHERE id=?').get(lease.id)
-    if (row) queueMicrotask(() => this.endings.forEach(listener => listener(String(row.board))))
+    if (row) queueMicrotask(() => {
+      this.endings.forEach(listener => listener(String(row.board)))
+      // Sessions a backend's lease ended while it went back: what the person hears when they let go of the board.
+      this.announceStopped(String(row.board))
+    })
   }
 
   /**

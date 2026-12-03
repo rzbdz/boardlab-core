@@ -433,6 +433,10 @@ export class BoardsClient {
   }
   lock(board: string, purpose: string, queue: 'none' | 'join' | 'wait' = 'none', signal?: AbortSignal) { return this.call<LockResult>('POST', '/api/lock', { board, purpose, queue }, signal) }
   unqueue(board: string) { return this.call<{ ok: true }>('POST', '/api/unqueue', { board }) }
+  /**
+   * Let go of a board's lock. The answer names what a backend's lease could not give back (`leaseErrors`), so a caller
+   * can report it; what the backend stopped with the lease goes out as a `sessions-stopped` event.
+   */
   unlock(board: string, token?: string | null) { return this.call<{ leaseErrors?: string[] }>('POST', '/api/unlock', { board, token }) }
   steal(board: string, reason: string) { return this.call<LockResult>('POST', '/api/steal', { board, reason }) }
   /** A person takes a board someone else holds, for one operation: it goes back to nobody once that ends. */

@@ -537,6 +537,39 @@ describe('remote labs', () => {
     expect(lab.seen).toContain('t1')
   })
 
+  it('tells the person what the lab stopped when the lease went back (a console, a debug server)', async () => {
+    // `dut release` stops the board's sessions with the lease and answers `sessions_stopped`; core used to drop it, so a
+    // person who let go of the board never heard that their console or debug shell had ended.
+    class ReapingLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        if (this.leases.get(device)?.token !== token) return
+        this.leases.delete(device)
+        return device === 'sub0-0' ? { sessions: ['console', 'debug'] } : undefined
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const lab = new ReapingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const events: Array<{ type: string, board?: string, sessions?: string[] }> = []
+    svc.events.on('event', (event: { type: string }) => events.push(event as never))
+    const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
+    expect(await call(svc, '/api/unlock', 'claude:alice', { board: 'lab1-sub0-0', token: alice.token })).toEqual({})
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(events.filter(event => event.type === 'sessions-stopped')).toEqual([{ type: 'sessions-stopped', board: 'lab1-sub0-0', sessions: ['console', 'debug'] }])
+    // Said once: a backend that answers nothing on a later give raises nothing.
+    const bob = await svc.locks.lock('lab1-sub0-1', 'claude:bob', '调试')
+    await expect(svc.locks.release('lab1-sub0-1', { holder: 'claude:bob', token: bob.token })).resolves.toEqual([])
+    expect(events.filter(event => event.type === 'sessions-stopped')).toHaveLength(1)
+  })
+
   it('gives a board\'s lease back before its row goes, even when the earlier give failed', async () => {
     // A give that failed keeps its token for the next sync. If the board is removed, its lab removed or disabled before
     // that sync, deleting the row would drop the token while the backend still holds the lease, with nobody left to
@@ -652,7 +685,7 @@ describe('remote labs', () => {
     // The host is back: letting go says nothing to report, and the lease is gone.
     lab.failing = false
     const bob = await svc.locks.lock('lab1-sub0-1', 'claude:bob', '调试')
-    expect(await call(svc, '/api/unlock', 'claude:bob', { board: 'lab1-sub0-1', token: bob.token })).toEqual({ leaseErrors: [] })
+    expect(await call(svc, '/api/unlock', 'claude:bob', { board: 'lab1-sub0-1', token: bob.token })).toEqual({})
     expect(lab.leases.has('sub0-1')).toBe(false)
   })
 

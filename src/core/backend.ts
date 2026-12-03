@@ -244,8 +244,11 @@ export interface LeaseCapability {
    * taken, handed over or stolen, and again at every sync to keep the lease alive.
    */
   take(config: LabConfig, device: string, holder: LabHolder): Promise<string>
-  /** Give the lease back once the board has no holder in boardd. */
-  give(config: LabConfig, device: string, token: string): Promise<void>
+  /**
+   * Give the lease back once the board has no holder in boardd. A backend that ends sessions with the lease (a console,
+   * a debug server) answers with their names, so boardd can tell the person what stopped; nothing else is kept.
+   */
+  give(config: LabConfig, device: string, token: string): Promise<{ sessions?: string[] } | void>
 }
 
 /** For a backend that can find boards itself. */

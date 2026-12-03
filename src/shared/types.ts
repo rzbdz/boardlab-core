@@ -484,6 +484,8 @@ export type CoreEvent =
   | { type: 'lab-ports', lab: string, host?: string, added?: string[], removed?: string[] }
   /** A person is asked to act on a board (press RESET, …), or no longer is (message null). */
   | { type: 'attention', board: string, message: string | null, request?: string | null, holder: string | null }
+  /** A board's backend lease went back, and the backend ended these sessions with it (a console, a debug server). */
+  | { type: 'sessions-stopped', board: string, sessions: string[] }
 
 /** Modules may define additional event names and payloads without changing core. */
 export type BoardEvent = CoreEvent | ({ type: string } & Record<string, unknown>)
