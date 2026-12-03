@@ -11,7 +11,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, re
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseRestore } from '../shared/types.ts'
 
-const SCHEMA_VERSION = 11
+const SCHEMA_VERSION = 12
 
 export interface OpenOptions {
   /** Check the file first and, when it fails, restore it from the newest good copy in this directory (see `recoverDatabase`). */
@@ -99,6 +99,9 @@ export function openDatabase(file: string, options: OpenOptions = {}): DatabaseS
   // Version 10: whether a lab's record is a slot with only a console so far, kept with the row: a listing read after a
   // restart must know it as well as one read in the process that saw the slot empty.
   addColumn(db, 'boards', 'lab_empty', 'INTEGER NOT NULL DEFAULT 0')
+  // Version 12: when a board's lease in its lab stopped covering boardd's lock (see `Leases.follow`). Kept with the row,
+  // so a page and a restart say it too; null until the holder lets go.
+  addColumn(db, 'boards', 'lab_lapsed_at', 'TEXT')
   // Version 11: an action's own payload as JSON (a flash's package, say), beside the text a person reads. A client
   // re-opens the thing from it; nothing about a package's kind is kept here.
   addColumn(db, 'actions', 'data', 'TEXT')

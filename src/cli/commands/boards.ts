@@ -16,7 +16,9 @@ function gateHint(gateToken: string | null) {
 function leaseText(board: Board) {
   const queue = board.waiters.length ? `；排队：${board.waiters.map((waiter, index) => `${index + 1}. ${waiter.holder}`).join(' ')}` : ''
   const busy = board.busy ? `；${board.busy.label}（${board.busy.by}）${board.busy.line ? `：${board.busy.line}` : ''}` : ''
-  return (board.lease ? `${board.lease.holder} 使用中（${board.lease.purpose}）` : '空闲') + busy + queue
+  // A lab lease that ran out under the lock (see `Leases.follow`): the person holding the board is told before trusting it.
+  const lapsed = board.lab?.leaseLapsedAt ? '；实验室的租约中途过期过，可能有别人用过' : ''
+  return (board.lease ? `${board.lease.holder} 使用中（${board.lease.purpose}）` : '空闲') + busy + lapsed + queue
 }
 
 export function printBoards(boards: Board[]) {

@@ -2,7 +2,7 @@
  * The core against fake backends: locks and queues, the backend contract (relay, consoles, download, leases, slots,
  * discovery, refresh), modules, configuration, the HTTP gateway and the CLI. Distributions test their modules.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer, request } from 'node:http'
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BoardsClient, sshTransport, webTransport } from '../src/shared/client.ts'
 import { agentHolder, consoleKeys, createCli, defaultHolder, parseArgs } from '../src/cli/main.ts'
+import { printBoards } from '../src/cli/commands/boards.ts'
 import { openDatabase } from '../src/core/db.ts'
 import { BoardLab, inLoadOrder } from '../src/core/lab.ts'
 import { moveAddedLabs } from '../src/core/renamed-kinds.ts'
@@ -276,8 +277,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@lab.test'])
     const listed = svc.boards.list().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null }, 'lab', 'test-soc', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null }, 'lab', 'test-soc', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, leaseLapsedAt: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null }, 'lab', 'test-soc', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, leaseLapsedAt: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null }, 'lab', 'test-soc', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // Missing inventory fields do not erase the model or SoC already known.
@@ -460,6 +461,58 @@ describe('remote labs', () => {
     await enable(svc, { devices: '' })
     await expect(svc.locks.lock('lab1-sub1-0', 'user:carol', '调试')).rejects.toThrow(/实验室没有让出 lab1-sub1-0：leased by someone/)
     expect(svc.boards.get('lab1-sub1-0').lease).toBeNull()
+  })
+
+  it('says on the board when the lab\'s lease ran out while boardd was away, and that a rename is no lapse', async () => {
+    /** A lab that keeps its own lease per board until the TTL runs out: a renewal gets the same token back, a lease it
+     *  lost is refused and taken again with a new one (as boardctrl's `dut acquire` does). */
+    class LapsingLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      // The lab renames its own record, as boardctrl does: the listing follows with the device's new name.
+      rename: RenameCapability = { rename: async (_config, target, to) => { this.listed = this.listed.map(device => device.name === target.device ? { ...device, name: to } : device); return { device: to } } }
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        const held = this.leases.get(device)
+        if (held && held.token !== who.token) throw new Error(`leased by ${held.holder}`)
+        const token = held?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) { if (this.leases.get(device)?.token === token) this.leases.delete(device) }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const lab = new LapsingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-0').lab?.leaseLapsedAt).toBeNull()
+    // The lease expired while boardd was away: the lab no longer knows the token, so the renewal is refused and the board
+    // is leased again — which boardd reports on the board, once.
+    lab.leases.delete('sub0-0')
+    const lapses = () => (svc.kernel.db.prepare("SELECT count(*) AS n FROM actions WHERE kind='lab-lease' AND board='lab1-sub0-0'").get() as { n: number }).n
+    const recorded = lapses()
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-0').lab?.leaseLapsedAt).toMatch(/^\d{4}-/)
+    expect(lapses()).toBe(recorded + 1)
+    // Said once: the renewals that follow keep the new token, so nothing else is recorded.
+    await svc.backends.sync('lab1')
+    expect(lapses()).toBe(recorded + 1)
+    // Letting go ends the lock: the next holder is not told about a lapse that was over.
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.locks.settle('lab1-sub0-0')
+    expect(svc.boards.get('lab1-sub0-0').lab?.leaseLapsedAt).toBeNull()
+    // A rename drops the host's lease with the name: taken again, and the board is not said to have lapsed.
+    const bob = await svc.locks.lock('lab1-sub0-1', 'claude:bob', '调试')
+    lab.leases.delete('sub0-1')
+    expect((await svc.backends.rename('claude:bob', 'lab1-sub0-1', 'k3-bob', { holder: 'claude:bob', token: bob.token })).board).toBe('k3-bob')
+    expect(svc.boards.get('k3-bob').lab?.leaseLapsedAt).toBeNull()
+    // The CLI person hears it on the board's line too, not only on a page.
+    svc.kernel.db.prepare("UPDATE boards SET lab_lapsed_at='2026-12-03T00:00:00.000Z' WHERE name='k3-bob'").run()
+    const lines: string[] = []
+    const write = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)) })
+    try { printBoards([svc.boards.get('k3-bob')]) } finally { write.mockRestore() }
+    expect(lines[0]).toMatch(/租约中途过期过/)
   })
 
   it('keeps a lease it could not give back, and tries again at the next sync', async () => {

@@ -20,6 +20,8 @@ export interface RenameHost {
   giveBack(board: string): Promise<void>
   /** The last lease failure per board, so a page keeps showing it after the name changes. */
   leaseErrors: Map<string, string>
+  /** The backend is renamed next, and may drop the lease with it: a new token afterwards is no lapse (`Leases.renaming`). */
+  renaming(board: string): void
   /** The backend a target is on, and how it addresses it. */
   route(target: string, die?: string): { id: string, backend: Backend, config: LabConfig, isBoard: boolean, target: BoardTarget }
   /** List an instance's boards again after the rename. */
@@ -108,7 +110,9 @@ export async function renameBoard(host: RenameHost, actor: string, board: string
   lab.kernel.changed(name)
   // The lease follows the rename, and the token is kept: a backend that keeps its lease under the new name renews the
   // same one, and one that dropped it refuses the stale token, which the lease follower answers by taking a fresh lease
-  // for the holder. Clearing the token here would lose a lease the backend still had.
+  // for the holder. Clearing the token here would lose a lease the backend still had. A host that drops its lease with
+  // the name is the rename's doing: the fresh token that follows is not a lease that lapsed while boardd was away.
+  host.renaming(name)
   const failures = await lab.locks.settle(name).catch(() => [])
   if (failures.length) message += `；${failures.join('；')}`
   if (route.isBoard && instance) await host.sync(route.id).catch(() => {})

@@ -221,6 +221,7 @@ export class Backends {
       board.lab = {
         id: instance.id, device: record.device ?? board.name, online: !!device?.online, ip: device?.ip ?? null,
         heldBy: device?.heldBy ?? null, leaseError: this.leases.errors.get(board.name) ?? null,
+        leaseLapsedAt: str(this.lab.kernel.db.prepare('SELECT lab_lapsed_at FROM boards WHERE name=?').get(board.name)?.lab_lapsed_at),
         empty: !!device?.empty, slotGone: !!device?.slotGone, canRefresh: !!instance.backend.inventory.refresh && !device?.empty,
         mediaBoot: device?.mediaBoot ? { method: device.mediaBoot.method, available: device.mediaBoot.available, why: device.mediaBoot.why ?? null } : null,
         attention: this.lab.relay.attention(board.name) ?? device?.attention ?? null,
@@ -341,7 +342,7 @@ export class Backends {
    */
   rename(actor: string, board: string, to: string, caller: Caller): Promise<{ board: string, message: string }> {
     return renameBoard({
-      lab: this.lab, devices: this.devices, leaseErrors: this.leases.errors,
+      lab: this.lab, devices: this.devices, leaseErrors: this.leases.errors, renaming: board => this.leases.renaming(board),
       route: (target, die) => this.route(target, die), sync: id => this.sync(id), giveBack: board => this.leases.giveBack(board),
     }, actor, board, to, caller)
   }

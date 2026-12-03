@@ -140,6 +140,12 @@ export interface BoardInLab {
   heldBy: string | null
   /** Why the lab's own lease does not follow the board's lock, when it does not. */
   leaseError: string | null
+  /**
+   * When the lab's own lease (its TTL is the lab's business) ran out while boardd was away and was taken again: the lock
+   * is boardd's, but the board may have been driven outside it between then and the renewal. Set once per lock, cleared
+   * when the lock ends.
+   */
+  leaseLapsedAt: string | null
   /** A person is asked to act on the board (press RESET, …); `boards confirm` tells the lab it is done. */
   attention: string | null
   /** The lab's own id for that ask: `confirm` sends it back, so a click after the lab saw the result is harmless. */
