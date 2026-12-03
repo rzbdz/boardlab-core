@@ -326,6 +326,8 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     {
       method: 'POST', path: '/api/labs', about: '设置实验室并开关', handle: ({ body, caller }) => lab.backends.configure(caller.holder, required(body.id, 'id'), {
         enabled: body.enabled === true, url: optional(body.url), username: optional(body.username), password: optional(body.password), jump: optional(body.jump), devices: optional(body.devices),
+        fields: body.fields && typeof body.fields === 'object' && !Array.isArray(body.fields)
+          ? Object.fromEntries(Object.entries(body.fields).map(([key, value]) => [key, value === null ? null : String(value)])) : null,
       }),
     },
     { method: 'GET', path: '/api/labs/kinds', about: '可以添加的实验室种类（模块提供）', handle: () => lab.backends.kindsOffered() },

@@ -141,7 +141,7 @@ export class Backends {
     for (const name of this.onLab(id).map(([name]) => name)) await this.leases.giveBack(name)
     transaction(this.lab.kernel.db, () => {
       this.dropBoards(id, () => true)
-      for (const key of ['enabled', 'url', 'username', 'password', 'jump', 'devices', 'synced_at', 'sync_ok', 'sync_message', 'verified_at', 'verify_ok', 'verify_message']) this.settings(id).set(key, null)
+      for (const key of ['enabled', 'url', 'username', 'password', 'jump', 'devices', 'synced_at', 'sync_ok', 'sync_message', 'verified_at', 'verify_ok', 'verify_message', ...Object.keys(this.fields(id)).filter(key => this.fields(id)[key]?.custom).map(key => `field.${key}`)]) this.settings(id).set(key, null)
       this.lab.kernel.setSetting('labs.added', JSON.stringify(this.added().filter(item => item.id !== id)))
     })
     this.instances.delete(id)
@@ -172,6 +172,24 @@ export class Backends {
     return Object.entries(this.fields(id)).filter(([key, field]) => field?.required && !values[key]).map(([, field]) => field!.label)
   }
 
+  /** The values a driver's own fields have saved now, by key, as the settings hand them to the backend. */
+  private custom(id: string): Record<string, string> {
+    const values: Record<string, string> = {}
+    for (const [key, field] of Object.entries(this.fields(id))) {
+      if (!field?.custom) continue
+      const value = this.settings(id).get(`field.${key}`)
+      if (value !== null) values[key] = value
+    }
+    return values
+  }
+
+  /** The driver's own fields as a page may read them back: a `secret` one is write-only and left out. */
+  private readable(id: string): Record<string, string> {
+    const values = this.custom(id)
+    for (const [key, field] of Object.entries(this.fields(id))) if (field?.secret) delete values[key]
+    return values
+  }
+
   /** What reaching an instance takes, as configured; it must be switched on. */
   config(id: string): LabConfig {
     const instance = this.get(id)
@@ -179,10 +197,12 @@ export class Backends {
     const get = this.settings(id).get
     if (get('enabled') !== '1') throw new BoardError('invalid', `实验室 ${id} 没有开启`)
     const url = get('url'), username = get('username'), password = get('password')
-    const missing = this.missing(id, { url, username, password })
+    // The driver's own fields, as saved: a lab reached with something the transport does not name reads them here.
+    const fields = this.custom(id)
+    const missing = this.missing(id, { url, username, password, ...fields })
     if (missing.length) throw new BoardError('invalid', `实验室 ${id} 的${missing.join('、')}没有填`)
     const jump = get('jump') ?? (url && this.fields(id).jump ? instance.backend.defaultJump?.(new URL(url)) ?? '' : '')
-    return { url: url ?? '', username: username ?? '', password: password ?? '', jump }
+    return { url: url ?? '', username: username ?? '', password: password ?? '', jump, ...(Object.keys(fields).length ? { fields } : {}) }
   }
 
   /** The backend a lock target is on, and how it addresses the target (one of its chips, for a board). */
@@ -282,7 +302,7 @@ export class Backends {
         id, kind: backend.kind, addedAs, about: backend.about ?? '', fields, canDiscover: !!backend.discovery, canRebuild: !!backend.discovery?.rebuild, canRediscover: !!backend.discovery?.rebuild && !!backend.discovery.keepsInUse, canRemove: !!backend.inventory?.remove, canListPorts: !!backend.ports, canRelay: !!backend.channels,
         hosts: [...new Set(this.onLab(id).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(),
         discovery: this.discoveries.get(id) ?? null, busy: this.lab.kernel.occupied(`lab:${id}`) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
-        jump: get('jump'), defaultJump: url && fields.jump ? backend.defaultJump?.(new URL(url)) ?? null : null, devices: get('devices'),
+        jump: get('jump'), defaultJump: url && fields.jump ? backend.defaultJump?.(new URL(url)) ?? null : null, devices: get('devices'), values: this.readable(id),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
       }
@@ -353,9 +373,21 @@ export class Backends {
   /** Save an instance's access and whether boardd uses it. The password is write-only (omit it to keep it;
    *  `clearPassword` forgets it). Enabling checks the access and lists the boards; disabling takes them off the list,
    *  once nobody holds any. */
-  async configure(actor: string, id: string, input: { enabled: boolean, url?: string | null, username?: string | null, password?: string | null, clearPassword?: boolean, jump?: string | null, devices?: string | null }): Promise<LabSettings> {
+  async configure(actor: string, id: string, input: { enabled: boolean, url?: string | null, username?: string | null, password?: string | null, clearPassword?: boolean, jump?: string | null, devices?: string | null, fields?: Record<string, string | null> | null }): Promise<LabSettings> {
     this.configurable(id)
     const settings = this.settings(id)
+    // The driver's own fields: a key it did not declare is refused, not stored for nobody to read.
+    const declared = Object.entries(this.fields(id)).filter(([, field]) => field?.custom).map(([key]) => key)
+    const unknown = Object.keys(input.fields ?? {}).find(key => !declared.includes(key))
+    if (unknown) throw new BoardError('invalid', `实验室 ${id} 没有 ${unknown} 这个设置`)
+    const custom = { ...this.custom(id) }
+    for (const [key, value] of Object.entries(input.fields ?? {})) {
+      // Null forgets a value. An empty string is a form saved without retyping a `secret` one: that keeps it, like the
+      // password, since a page is never shown what it would have to retype.
+      if (value === null) delete custom[key]
+      else if (value === '') { if (!this.fields(id)[key]?.secret) delete custom[key] }
+      else custom[key] = value
+    }
     let url: string | null = null
     if (input.url?.trim()) {
       let parsed: URL
@@ -372,7 +404,7 @@ export class Backends {
     const username = input.username?.trim() || null
     const clear = input.clearPassword === true && !input.password
     const password = input.password || (clear ? null : settings.get('password'))
-    const missing = this.missing(id, { url, username, password })
+    const missing = this.missing(id, { url, username, password, ...custom })
     if (input.enabled && missing.length) throw new BoardError('invalid', `开启实验室要先填${missing.join('、')}`)
     if (!input.enabled) {
       const held = this.heldIn(id)
@@ -385,10 +417,13 @@ export class Backends {
       if (input.password) settings.set('password', input.password)
       else if (clear) settings.set('password', null)
       settings.set('jump', jump)
+      for (const key of declared) settings.set(`field.${key}`, custom[key] ?? null)
       settings.set('devices', devices.length ? devices.join(' ') : null)
       if (!input.enabled) this.dropBoards(id, () => true)
     })
-    this.lab.kernel.record(actor, null, 'lab-config', `${id}${input.enabled ? ' 开启' : ' 关闭'}`, true, input.password ? '已更新密码' : clear ? '已去掉密码' : null)
+    // The message names what changed, never a value: a `secret` one is as write-only as the password.
+    const secret = Object.keys(input.fields ?? {}).filter(key => this.fields(id)[key]?.secret)
+    this.lab.kernel.record(actor, null, 'lab-config', `${id}${input.enabled ? ' 开启' : ' 关闭'}`, true, input.password ? '已更新密码' : clear ? '已去掉密码' : secret.length ? `已更新${secret.map(key => this.fields(id)[key]!.label).join('、')}` : null)
     this.lab.kernel.changed(null)
     this.follow()
     if (input.enabled) return this.test(actor, id)

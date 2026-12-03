@@ -9,7 +9,14 @@ import type { ConsoleSession } from './console.ts'
 import type { DebugCapability } from './debug.ts'
 
 /** What reaching a backend takes, as entered in its settings. */
-export interface LabConfig { url: string, username: string, password: string, jump: string }
+export interface LabConfig {
+  url: string
+  username: string
+  password: string
+  jump: string
+  /** The lab's own fields (`LabFields`' `custom` ones), as a person saved them; the transport's four are above. */
+  fields?: Record<string, string>
+}
 
 /** One board as its backend lists it, or an empty slot: a place for a board that so far has only a console. */
 export interface LabDevice {

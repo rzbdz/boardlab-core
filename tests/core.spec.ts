@@ -310,6 +310,39 @@ describe('remote labs', () => {
     expect(svc.boards.exportToml()).not.toContain('lab1')
   })
 
+  it('takes the settings a lab\'s driver declares beyond the four, saves them by key and reads them back', async () => {
+    class KeyedLab extends FakeLab {
+      fields: LabFields = { ...FAKE_LAB_FIELDS, token: { label: '控制台令牌', placeholder: '按需填', required: true, custom: true, secret: true }, tier: { label: '套餐', placeholder: null, required: false, custom: true } }
+      seen: Array<Record<string, string> | undefined> = []
+      override async verify(config: LabConfig) { this.seen.push(config.fields); return super.verify(config) }
+    }
+    const { svc, lab } = labService(new KeyedLab())
+    // A declared field is required like the rest, and an undeclared key is refused rather than stored.
+    await expect(enable(svc)).rejects.toThrow(/开启实验室要先填控制台令牌/)
+    await expect(enable(svc, { fields: { nothing: 'x' } as any })).rejects.toThrow(/没有 nothing 这个设置/)
+    const saved = await enable(svc, { fields: { token: 'abc123', tier: 'pro' } })
+    // A secret one is write-only: the page is told whether it is set, never what it is.
+    expect(saved).toMatchObject({ enabled: true, values: { tier: 'pro' } })
+    expect(saved.fields.token).toMatchObject({ label: '控制台令牌', custom: true })
+    expect(lab.seen.at(-1)).toMatchObject({ token: 'abc123' })
+    expect(svc.backends.config('lab1').fields).toEqual({ token: 'abc123', tier: 'pro' })
+    // Saved without retyping the secret, it stays; an empty value keeps it too (like the password).
+    await svc.backends.configure('user:alice', 'lab1', { enabled: true, url: 'http://lab.test:8080/dashboard/modules', username: 'admin', fields: { token: '' } })
+    expect(svc.backends.config('lab1').fields).toMatchObject({ token: 'abc123', tier: 'pro' })
+    // Saving other settings without it keeps it; an empty value forgets it, and then the lab cannot be enabled.
+    await enable(svc)
+    expect(svc.backends.config('lab1').fields).toEqual({ token: 'abc123', tier: 'pro' })
+    await svc.backends.configure('user:alice', 'lab1', { enabled: false, url: 'http://lab.test:8080/dashboard/modules', username: 'admin', fields: { token: null, tier: null } })
+    expect(svc.backends.labSettings()[0]!.values).toEqual({})
+    await expect(enable(svc, { password: null, fields: {} })).rejects.toThrow(/开启实验室要先填控制台令牌/)
+    // A switched-off lab keeps what it was given: enabling again with a new value saves and uses it.
+    const again = await enable(svc, { fields: { token: 'def456' } })
+    expect(again).toMatchObject({ enabled: true, values: {} })
+    expect(svc.backends.config('lab1').fields).toMatchObject({ token: 'def456' })
+    expect(JSON.stringify([svc.state('user:alice'), svc.history()])).not.toMatch(/abc123/)
+    expect(svc.history().actions.filter(action => action.kind === 'lab-config').map(action => action.message)).toContain('已更新控制台令牌')
+  })
+
   it('takes boards that left the range off the list unless someone holds them, and switches off only when none is held', async () => {
     const { svc, lab } = labService()
     await enable(svc, { devices: '' })

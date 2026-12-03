@@ -183,9 +183,22 @@ export interface BoardInLab {
 
 /** A remote lab boardd can use. Its boards are listed from the lab once it is enabled; its password is write-only. */
 /** One of a lab's access settings as its driver uses it. */
-export interface LabField { label: string, placeholder: string | null, required: boolean }
+export interface LabField {
+  label: string
+  placeholder: string | null
+  required: boolean
+  /**
+   * A field the backend itself defines, not one of the transport's own (`url`, `username`, `password`, `jump`): its
+   * value is put in `LabConfig.fields` under its key. A lab that is reached with something the transport does not name
+   * says so here, and the settings page draws it like the rest. Mark it `secret` when it is a password-like value: then
+   * it is saved and handed to the backend like the rest, but never read back to a page (like `password`).
+   */
+  custom?: boolean
+  /** A custom field whose value is write-only: omitted from `LabSettings.values`, and saved without retyping keeps it. */
+  secret?: boolean
+}
 /** The access settings a lab's driver uses, by key; keys it leaves out are hidden. */
-export type LabFields = Partial<Record<'url' | 'username' | 'password' | 'jump', LabField>>
+export type LabFields = Partial<Record<'url' | 'username' | 'password' | 'jump', LabField>> & Record<string, LabField | undefined>
 
 export interface LabSettings {
   id: string
@@ -197,6 +210,8 @@ export interface LabSettings {
   /** What using the lab involves, from its driver. */
   about: string
   fields: LabFields
+  /** The values of the driver's own fields (`custom` ones), as last saved; a password-like one is not read back. */
+  values?: Record<string, string>
   /** The lab can look for new boards itself (`discoverLab`), and forget boards (`removeBoard`). */
   canDiscover: boolean
   /** It can start a host's wiring over after re-cabling (forget its boards and slots, find them all again). */
