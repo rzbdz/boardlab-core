@@ -134,7 +134,7 @@ const commands: Command[] = [
     name: 'relay',
     usage: [
       'relay <board>\t板子的继电器和按钮（后端能单独控制它们时）',
-      'relay <board> <通道> on|off|toggle|pulse|press|release|click [--ms <毫秒>]\t控制其中一个（要拿锁）；通道可以只写名字，例如 relay lab1-a power pulse --ms 2000',
+      'relay <board> <通道> on|off|toggle|pulse|press|release|click [--ms <毫秒>]\t控制其中一个（要拿锁）；通道可以只写名字，例如 relay <board> power pulse --ms 2000',
     ],
     async run({ client, args, flag, out, target, token }) {
       const { board } = target()
@@ -323,9 +323,9 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'stage', usage: ['stage <board>[.<die>] <固件名>\t往内存加载一个固件（`boardlab firmware` 列出能加载的），例如 minor-board-info'],
+    name: 'stage', usage: ['stage <board>[.<die>] <固件名>\t往内存加载一个固件（`boardlab firmware` 列出能加载的）'],
     async run({ client, args, out, target, token }) {
-      if (!args[1]) throw new Error('缺少固件名，例如 minor-board-info')
+      if (!args[1]) throw new Error('缺少固件名：boardlab firmware 列出能加载的')
       const result = await client.stage(target().board, args[1], target().die, token())
       out(result, () => console.log(result.output))
     },
@@ -346,7 +346,7 @@ const commands: Command[] = [
       'flash <board> --image <市场>:<路径>\t用镜像市场里的镜像刷机（boardlab images 看有哪些）',
       'flash <board> <包> --plan\t只看这个包会写什么：各介质和分区，哪些能单独刷；不碰板子',
       'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的，或 plan 里 presets 的一个：--preset <名字>）；--reset 刷完复位，从刚写的系统启动',
-      'flash <board> <包> --preset <名字>\t按后端给出的选择刷：例如 NOR 启动只刷 NOR 上那套，eMMC/SD 只刷块设备那套（boardlab flash <board> <包> --plan 列出 presets）',
+      'flash <board> <包> --preset <名字>\t按后端给出的选择刷（boardlab flash <board> <包> --plan 列出 presets 和各自写哪里）',
       'flash <board> --sdk <SDK> [--variant V]\t用 SDK 的产物刷机，同 boot --sdk <SDK> --method download',
       'boot|flash <board> --sdk <SDK> --boot-args <参数>\t只改这一次启动的内核命令行（例如 maxcpus=1 \'dyndbg=… …\'），不改 SDK 的启动配置；值以 - 开头时写成 --boot-args=<参数>',
     ],
@@ -441,7 +441,7 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
     let partitions = flag('partitions')?.split(',').map(name => name.trim()).filter(Boolean)
     let layout: string | undefined
     // A preset the backend named, by id or by its label: a person picks "NOR boot" rather than every partition name the
-    // package's several layouts list. The preset names its layout too, so a board whose medium is another one is told
+    // package's several media list. The preset names its layout too, so a board whose medium is another one is told
     // by the backend rather than handed another medium's partitions.
     const presetWanted = flag('preset')
     if (presetWanted) {

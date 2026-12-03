@@ -367,7 +367,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       },
     },
     {
-      method: 'POST', path: '/api/labs/compose', about: '手工登记一块扫不到的板子（后端的 compose 方法：method、values、可选 host/slot）：比如只有 GPIO 调试口的板子', handle: ({ body, caller }) => {
+      method: 'POST', path: '/api/labs/compose', about: '手工登记一块扫不到的板子（后端的 compose 方法：method、values、可选 host/slot）：比如串口和下载口都不是 USB 的板子', handle: ({ body, caller }) => {
         const values = body.values && typeof body.values === 'object' && !Array.isArray(body.values)
           ? Object.fromEntries(Object.entries(body.values).map(([key, value]) => [key, String(value)])) : {}
         return lab.backends.compose(caller.holder, required(body.id, 'id'), {
