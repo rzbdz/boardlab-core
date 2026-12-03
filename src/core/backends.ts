@@ -395,8 +395,8 @@ export class Backends {
     const missing = this.missing(id, { url, username, password, ...custom })
     if (input.enabled && missing.length) throw new BoardError('invalid', `开启实验室要先填${missing.join('、')}`)
     if (!input.enabled) {
-      const held = this.heldIn(id)
-      if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，放锁以后才能关掉实验室`)
+      const held = this.heldIn(id); if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，放锁以后才能关掉实验室`)
+      for (const row of this.lab.kernel.db.prepare('SELECT name FROM boards WHERE lab=? AND lab_token IS NOT NULL').all(id)) await this.leases.giveBack(String(row.name))
     }
     transaction(this.lab.kernel.db, () => {
       settings.set('enabled', input.enabled ? '1' : '0')
@@ -720,7 +720,7 @@ export class Backends {
     const before = listing(), beforeStatus = known()
     const seen = this.lab.kernel.iso()
     const listed = new Set<string>(), boards = new Map<LabDevice, string>(), clashes: string[] = [], moved: string[] = []
-    let kept: string[] = []
+    let kept: string[] = [], gone: Array<[string, Route]> = []
     transaction(db, () => {
       for (const device of devices) {
         const name = `${id}-${device.name}`
@@ -759,8 +759,9 @@ export class Backends {
         // A download port learned when the board last entered download mode stays until the backend names another.
         this.lab.boards.upsertChip(board, 'die0', { serial_path: device.serialPort, last_seen_at: seen, ...(device.downloadUsbPath ? { download_usb_path: device.downloadUsbPath } : {}) })
       }
-      kept = this.dropBoards(id, name => !listed.has(name))
+      kept = this.dropBoards(id, name => !listed.has(name), gone)
     })
+    for (const [name, route] of gone) await this.leases.giveBack(name, route)
     for (const [name] of this.onLab(id)) if (!listed.has(name)) this.devices.delete(name)
     for (const device of devices) {
       const name = boards.get(device) ?? `${id}-${device.name}`
@@ -783,14 +784,15 @@ export class Backends {
     }
   }
 
-  /** Take an instance's boards `drop` names off the list, except held ones, which are returned. */
-  private dropBoards(id: string, drop: (name: string) => boolean): string[] {
-    const held: string[] = []
-    for (const row of this.lab.kernel.db.prepare('SELECT name FROM boards WHERE lab=?').all(id)) {
+  /** Take an instance's boards `drop` names off, except held ones, which are returned. `removed` gets each name taken off with its route (lease read before the row went), whose lease the caller gives back. */
+  private dropBoards(id: string, drop: (name: string) => boolean, removed?: Array<[string, Route]>): string[] {
+    const held: string[] = [], rows = this.lab.kernel.db.prepare('SELECT name FROM boards WHERE lab=?').all(id)
+    for (const row of rows) {
       const name = String(row.name)
       if (!drop(name)) continue
       if (this.lab.locks.held(name)) { held.push(name); continue }
-      this.lab.locks.forget(name); this.lab.boards.drop(name); this.devices.delete(name)
+      const route = removed ? (() => { try { const at = this.route(name); return { ...at, target: { ...at.target, lease: at.target.lease } } } catch { return null } })() : null
+      this.lab.locks.forget(name); this.lab.boards.drop(name); this.devices.delete(name); if (route) removed!.push([name, route])
     }
     return held
   }

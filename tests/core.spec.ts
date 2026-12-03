@@ -365,6 +365,49 @@ describe('remote labs', () => {
     expect(svc.boards.list().map(board => board.name)).toEqual(['com260'])
   })
 
+  it('gives a board\'s lab lease back when it leaves the range or the lab is switched off', async () => {
+    // A lab whose give can fail once (the host was away), so the board keeps the token through the next sync.
+    class LeasedLab extends FakeLab {
+      leases = new Map<string, { token: string }>()
+      given: string[] = []
+      failing = false
+      seq = 0
+      lease = {
+        take: async (_config: LabConfig, device: string, who: { token: string | null }) => {
+          const token = this.leases.get(device)?.token ?? who.token ?? `t${++this.seq}`
+          this.leases.set(device, { token })
+          return token
+        },
+        give: async (_config: LabConfig, device: string, token: string) => {
+          if (this.failing) throw new Error('host away')
+          if (this.leases.get(device)?.token === token) this.leases.delete(device)
+          this.given.push(device)
+        },
+      }
+    }
+    const lab = new LeasedLab()
+    const { svc } = labService(lab)
+    await enable(svc, { devices: '' })
+    // A board whose give failed (the host was away) keeps its token for the next sync: unlocking while unreachable.
+    const fail = async (board: string) => {
+      const held = await svc.locks.lock(board, 'claude:s1', '调试')
+      lab.failing = true
+      svc.locks.unlock(board, { holder: 'claude:s1', token: held.token })
+      await svc.locks.settle(board)
+      expect(lab.leases.has(board.replace('lab1-', ''))).toBe(true)
+      lab.failing = false
+    }
+    await fail('lab1-sub0-0')
+    // Shrinking the range takes the board off the list: the token is given back before the row (and the token) goes.
+    await enable(svc, { devices: 'sub0-1 sub1-*' })
+    expect(lab.given).toContain('sub0-0')
+    expect(lab.leases.size).toBe(0)
+    await fail('lab1-sub1-0')    // Switching the lab off takes every board off the list: each gives its lease back first.
+    await svc.backends.configure('user:alice', 'lab1', { enabled: false })
+    expect(lab.given).toContain('sub1-0')
+    expect(lab.leases.size).toBe(0)
+  })
+
   it('drives a lab board through its lab under the same lease as a board here', async () => {
     const { svc, lab } = labService()
     await enable(svc)

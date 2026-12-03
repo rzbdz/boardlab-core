@@ -37,15 +37,15 @@ export class Leases {
   }
 
   /**
-   * A board that leaves the list (removed, its lab removed or disabled): give the lab's lease back here, before its row
-   * goes. Deleting the row with a token still on it would lose a lease the backend holds (a give that failed while the
-   * host was away keeps its token for the next sync) with nobody left to give it back. A failed give is recorded and
-   * left to the lab's own expiry; the token goes with the row.
+   * A board that leaves the list (removed, its lab removed or disabled): give the lab's lease back here. Deleting the
+   * row with a token still on it would lose a lease the backend holds (a give that failed while the host was away keeps
+   * its token for the next sync) with nobody left to give it back. A failed give is recorded and left to the lab's own
+   * expiry; the token goes with the row. `given` is the route of a row already gone, read before it went.
    */
-  async giveBack(board: string): Promise<void> {
+  async giveBack(board: string, given?: Route): Promise<void> {
     const { kernel, locks, route: at } = this.host
     let route: Route
-    try { route = at(board) } catch { return }
+    try { route = given ?? at(board) } catch { return }
     const token = route.target.lease
     if (!token || !route.backend.lease || !route.isBoard) return
     try {
