@@ -19,7 +19,7 @@ export interface HumanRequest {
   id: number
   at: string
   updatedAt: string
-  /** Who asked (`claude:…`, `user:…`, a source such as `boardctrl`). */
+  /** Who asked (`claude:…`, `user:…`, or a module's own source name). */
   actor: string
   /** A short label for the kind of work (plug, unplug, connect, press, …), free text. */
   kind: string

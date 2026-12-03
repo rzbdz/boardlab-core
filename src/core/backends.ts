@@ -9,6 +9,7 @@ import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, type Backend, typ
 import { transaction } from './db.ts'
 import { checkDiscoveryContext, checkedValues, chosenMethod, HOST } from './discovery.ts'
 import { askedIn } from './relay.ts'
+import { Leases } from './leases.ts'
 import { renameBoard } from './rename.ts'
 import { BoardError, BusyError, CancelledError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
@@ -48,7 +49,8 @@ export class Backends {
   defaultId = 'local'
   /** What each backend said at the last listing, a lease that could not follow, news streams, ports, discoveries. */
   private readonly devices = new Map<string, LabDevice>()
-  private readonly leaseErrors = new Map<string, string>()
+  /** Backend leases: taken, renewed and given back with each board's lock (see Leases). */
+  private readonly leases: Leases
   private readonly watches = new Map<string, () => void>()
   private readonly portCache = new Map<string, { hosts: LabSlots[], at: string | null, error: string | null }>()
   private readonly portRuns = new Map<string, Promise<void>>()
@@ -56,9 +58,10 @@ export class Backends {
   private readonly findingStops = new Map<string, AbortController>()
 
   constructor(private readonly lab: BoardLab) {
+    this.leases = new Leases({ kernel: lab.kernel, locks: lab.locks, route: target => this.route(target) })
     lab.locks.addOccupant(target => this.devices.get(target)?.heldBy ?? null)
     lab.locks.addTarget(target => [...this.instances.values()].some(instance => instance.backend.lockTarget?.(target) ?? false))
-    lab.locks.addFollower({ binding: true, follow: target => this.followLease(target) })
+    lab.locks.addFollower({ binding: true, follow: target => this.leases.follow(target) })
     // A run ended: a lease kept for one that outlived its lock is given back, and a person's forced takeover of the
     // board has had what it was taken for.
     lab.kernel.onIdle(target => { if (!lab.locks.held(target)) lab.locks.stir(target); lab.locks.finishOperation(target) })
@@ -79,7 +82,7 @@ export class Backends {
   unregister(id: string) {
     if (!this.instances.delete(id)) return
     for (const [name] of this.onLab(id)) this.devices.delete(name)
-    for (const cache of [this.leaseErrors, this.portCache, this.discoveries]) cache.delete(id)
+    for (const cache of [this.leases.errors, this.portCache, this.discoveries]) cache.delete(id)
     this.watches.get(id)?.(); this.watches.delete(id)
     if (this.defaultId === id) this.defaultId = [...this.instances.keys()][0] ?? null
     this.lab.kernel.changed(null)
@@ -134,6 +137,8 @@ export class Backends {
     if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，放锁以后才能删实验室`)
     this.watches.get(id)?.()
     this.watches.delete(id)
+    // Each board's lab lease goes back before its row does: a token left on a deleted row would be a lease nobody gives back.
+    for (const name of this.onLab(id).map(([name]) => name)) await this.leases.giveBack(name)
     transaction(this.lab.kernel.db, () => {
       this.dropBoards(id, () => true)
       for (const key of ['enabled', 'url', 'username', 'password', 'jump', 'devices', 'synced_at', 'sync_ok', 'sync_message', 'verified_at', 'verify_ok', 'verify_message']) this.settings(id).set(key, null)
@@ -193,7 +198,7 @@ export class Backends {
         : db.prepare('SELECT die, alias, download_usb_path FROM chips WHERE board=? ORDER BY die LIMIT 1').get(target)
       return {
         id, backend: instance.backend, config: this.config(id), isBoard: true,
-        // The lease is read when asked: a long run's cancel goes under the token the lab holds then (`followLease` may take a new one).
+        // The lease is read when asked: a long run's cancel goes under the token the lab holds then (a lease follower may take a new one).
         target: { board: target, device: str(row.lab_device) ?? target, get lease() { return str(db.prepare('SELECT lab_token FROM boards WHERE name=?').get(target)?.lab_token) }, die: str(chip?.die) ?? die ?? 'die0', usbPath: str(chip?.download_usb_path), port: str(chip?.alias), gate: this.lab.locks.held(target)?.gateToken ?? null },
       }
     }
@@ -215,7 +220,7 @@ export class Backends {
       for (const chip of board.chips) chip.online = !!device?.serialConnected
       board.lab = {
         id: instance.id, device: record.device ?? board.name, online: !!device?.online, ip: device?.ip ?? null,
-        heldBy: device?.heldBy ?? null, leaseError: this.leaseErrors.get(board.name) ?? null,
+        heldBy: device?.heldBy ?? null, leaseError: this.leases.errors.get(board.name) ?? null,
         empty: !!device?.empty, slotGone: !!device?.slotGone, canRefresh: !!instance.backend.inventory.refresh && !device?.empty,
         mediaBoot: device?.mediaBoot ? { method: device.mediaBoot.method, available: device.mediaBoot.available, why: device.mediaBoot.why ?? null } : null,
         attention: this.lab.relay.attention(board.name) ?? device?.attention ?? null,
@@ -241,7 +246,8 @@ export class Backends {
 
   /**
    * Before a board leaves the list: a backend with a registry of its own forgets it there; boards of other listing
-   * backends follow the listing and cannot be removed by hand. Returns what to log about it.
+   * backends follow the listing and cannot be removed by hand. Returns what to log about it. The lab's lease goes back
+   * first (`giveBack`); the caller deletes the row after this.
    */
   async release(actor: string, board: Board): Promise<string | null> {
     if (!board.lab) return null
@@ -257,40 +263,9 @@ export class Backends {
     this.devices.delete(board.name)
     return instance.id
   }
-  // ---------- leases ----------
-  /** Make a board's backend lease follow its lock: held for the holder (renewed, renamed on handover or steal) while
-   *  locked, given back when free. A run that outlives the lock (a flash) keeps the lease until it ends. Failures are
-   *  kept and shown. */
-  private async followLease(board: string): Promise<string | null> {
-    let route: Route
-    try { route = this.route(board) } catch { return null }
-    const lease = route.backend.lease
-    if (!lease || !route.isBoard) return null
-    const token = route.target.lease
-    const held = this.lab.locks.held(board)
-    const running = held || !token ? null : this.lab.kernel.occupied(board)
-    const before = this.leaseErrors.get(board) ?? null
-    let error: string | null = null
-    if (held || running) {
-      const who = held ? { holder: `boardlab:${held.holder}`, purpose: held.purpose } : { holder: `boardlab:${running!.by}`, purpose: running!.label }
-      try {
-        let next: string
-        // A lease that ran out while boardd was away is taken again rather than renewed.
-        try { next = await lease.take(route.config, route.target.device, { ...who, token }) }
-        catch (failure) { if (!token) throw failure; next = await lease.take(route.config, route.target.device, { ...who, token: null }) }
-        if (next !== token) this.lab.kernel.db.prepare('UPDATE boards SET lab_token=? WHERE name=?').run(next, board)
-      } catch (failure) { error = (failure as Error).message }
-    } else if (token) {
-      // A failed give keeps the token for the next sync, or the lab's lease is left held with nobody to release it.
-      try { await lease.give(route.config, route.target.device, token); this.lab.kernel.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board) } catch (failure) { error = (failure as Error).message }
-    }
-    if (error) this.leaseErrors.set(board, error); else this.leaseErrors.delete(board)
-    if (error !== before) {
-      if (error) this.lab.kernel.record('boardd', board, 'lab-lease', route.id, false, error)
-      this.lab.kernel.changed(board)
-    }
-    return error
-  }
+  /** A board's lab lease, given back before its row goes (removal, its lab removed or disabled). */
+  giveBack(board: string): Promise<void> { return this.leases.giveBack(board) }
+
   // ---------- settings ----------
   labSettings(): LabSettings[] {
     return this.list().filter(instance => instance.configurable).map(({ id, backend, kind: addedAs }) => {
@@ -347,8 +322,8 @@ export class Backends {
       this.lab.boards.rename(board, now)
       const seen = this.devices.get(board)
       if (seen) { this.devices.delete(board); this.devices.set(now, seen) }
-      const failure = this.leaseErrors.get(board)
-      if (failure !== undefined) { this.leaseErrors.delete(board); this.leaseErrors.set(now, failure) }
+      const failure = this.leases.errors.get(board)
+      if (failure !== undefined) { this.leases.errors.delete(board); this.leases.errors.set(now, failure) }
       this.lab.kernel.changed(board)
     }
     if (route.isBoard) this.lab.kernel.db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(out.device, now)
@@ -366,8 +341,8 @@ export class Backends {
    */
   rename(actor: string, board: string, to: string, caller: Caller): Promise<{ board: string, message: string }> {
     return renameBoard({
-      lab: this.lab, devices: this.devices, leaseErrors: this.leaseErrors,
-      route: (target, die) => this.route(target, die), sync: id => this.sync(id),
+      lab: this.lab, devices: this.devices, leaseErrors: this.leases.errors,
+      route: (target, die) => this.route(target, die), sync: id => this.sync(id), giveBack: board => this.leases.giveBack(board),
     }, actor, board, to, caller)
   }
 
@@ -780,7 +755,7 @@ export class Backends {
     if (listing() !== before || known() !== beforeStatus) this.lab.kernel.changed(null)
     // Keep backend leases alive (a run that outlived its lock keeps one), retry a failed give or take, release ids.
     for (const name of listed) {
-      if (this.leaseErrors.has(name) || this.route(name).target.lease || this.lab.locks.held(name) || this.lab.kernel.occupied(name)) await this.lab.locks.settle(name)
+      if (this.leases.errors.has(name) || this.route(name).target.lease || this.lab.locks.held(name) || this.lab.kernel.occupied(name)) await this.lab.locks.settle(name)
       if (!this.lab.locks.held(name) && this.lab.locks.queue(name).length) this.lab.locks.promote(name)
     }
   }

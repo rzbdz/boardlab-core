@@ -168,14 +168,18 @@ const version: Command = {
     // A CLI and a boardd that are not the same release: the version decides, and the same version with another
     // revision is another build of it (an RC cut from the same commit). An agent on one machine with a boardd on
     // another finds out here rather than from a command that behaves unlike its help. A boardd of an older release
-    // has no `/api/system/version` (the system module brings it), and the API check below already says that.
-    const differs = !!boardd?.version && (boardd.version !== mine.version || (boardd.revision && boardd.revision !== mine.revision))
+    // has no `/api/system/version` (the system module brings it): `/api/version` is the gateway's own answer, so the
+    // comparison falls back to it rather than going silent. Troy never reloads by release (`known boundary #12`'s
+    // remaining half); this command is what catches it from a terminal.
+    const served = boardd?.version ? { version: boardd.version, revision: boardd.revision } : api ? { version: api.version, revision: api.revision } : null
+    const differs = !!served && (served.version !== mine.version || (!!served.revision && served.revision !== mine.revision))
     out({ cli: mine, boardd, api, error, differs }, () => {
       console.log(`boardlab ${mine.version}（${mine.revision}）`)
       if (boardd?.version) console.log(`boardd   ${boardd.version}（${boardd.revision}）${boardd.newer && boardd.latest ? `，有新版 ${boardd.latest.version}：boardlab update` : ''}`)
-      else console.log(`boardd   ${error ? `连不上：${error}` : '没有版本信息（老版本，或者没装 system 模块）'}`)
+      else if (api) console.log(`boardd   ${api.version}（${api.revision}）${error ? `（${error}）` : ''}`)
+      else console.log(`boardd   ${error ? `连不上：${error}` : '没有版本信息'}`)
       if (api && api.api !== API_VERSION) console.log(`接口     这个 CLI 用 API ${API_VERSION}，boardd 提供 ${api.api}：把两边升级到同一个版本再用`)
-      if (differs) console.log('版本     命令行的和 boardd 的不是同一个版本：在这台机器上 boardlab update，或让 boardd 升级到同一个版本')
+      if (differs) console.log('版本     命令行的和 boardd 的不是同一个版本：在这台机器上装同一版命令行（boardlab update 只升级 boardd），或把 boardd 升级到同一个版本')
     })
   },
 }

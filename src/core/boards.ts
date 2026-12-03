@@ -161,6 +161,7 @@ export class Boards {
   async remove(actor: string, name: string) {
     const board = this.get(this.free(name))
     const detail = await this.lab.backends.release(actor, board)
+    await this.lab.backends.giveBack(name)
     transaction(this.lab.kernel.db, () => { this.lab.locks.forget(name); this.drop(name) })
     this.lab.kernel.record(actor, name, 'remove', detail, true)
     this.lab.kernel.changed(name)

@@ -61,6 +61,19 @@ describe('boardlab version', () => {
     expect(lines.join('\n')).not.toContain('不是同一个版本')
   })
 
+  it('falls back to the gateway\'s own /api/version when the system module is not there to answer', async () => {
+    // A boardd from before the system module still serves `/api/version` (the HTTP gateway's own, not a module's): the
+    // comparison must use it rather than go quiet, or a CLI of another release would never learn it is one.
+    const older = await run({ version: '0.5.3', revision: 'abc1234' }, { system: undefined, api: { version: '0.5.2', revision: 'def5678', api: API_VERSION } })
+    expect(older.value.differs).toBe(true)
+    expect(older.lines.join('\n')).toContain('boardd   0.5.2（def5678）')
+    expect(older.lines.join('\n')).toContain('不是同一个版本')
+    // The same release answer on both paths is not a mismatch, and the gateway's answer is what is printed.
+    const same = await run({ version: '0.5.3', revision: 'abc1234' }, { system: undefined, api: { version: '0.5.3', revision: 'abc1234', api: API_VERSION } })
+    expect(same.value.differs).toBe(false)
+    expect(same.lines.join('\n')).toContain('boardd   0.5.3（abc1234）')
+  })
+
   it('still names a different API version, which is what makes two releases unable to work together', async () => {
     const { lines } = await run({ version: '0.5.3', revision: 'abc1234' }, { system: { version: '0.5.3', revision: 'abc1234' }, api: { version: '0.5.3', revision: 'abc1234', api: API_VERSION + 1 } })
     expect(lines.join('\n')).toContain(`这个 CLI 用 API ${API_VERSION}`)

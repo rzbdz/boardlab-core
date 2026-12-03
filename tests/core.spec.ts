@@ -109,7 +109,7 @@ class FakeLab implements Backend {
   async present(_config: LabConfig, usbPath: string) { return !this.gone.has(usbPath) }
 }
 
-function coreLab<H extends Backend = Here>(options: { lab?: Backend, here?: H, now?: () => number } = {}) {
+function coreLab<H extends Backend = Here>(options: { lab?: Backend, here?: H, now?: () => number, modules?: Module[] } = {}) {
   const here = (options.here ?? new Here()) as H
   const lab = options.lab ?? new FakeLab()
   const svc = new BoardLab({
@@ -118,6 +118,7 @@ function coreLab<H extends Backend = Here>(options: { lab?: Backend, here?: H, n
     modules: [
       { id: 'test-here', title: '本机（测试）', setup: core => core.backends.register('local', here, { configurable: false, isDefault: true }) },
       { id: 'test-labs', title: '测试实验室', setup: core => core.backends.register('lab1', lab) },
+      ...(options.modules ?? []),
     ],
   })
   svc.boards.add('user:alice', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
@@ -534,6 +535,91 @@ describe('remote labs', () => {
     // The sync that follows the rename renews the lease with the token the backend issued, not with null: a lease
     // that is kept (rather than dropped) by the backend across the rename is thereby kept alive under the new name.
     expect(lab.seen).toContain('t1')
+  })
+
+  it('gives a board\'s lease back before its row goes, even when the earlier give failed', async () => {
+    // A give that failed keeps its token for the next sync. If the board is removed, its lab removed or disabled before
+    // that sync, deleting the row would drop the token while the backend still holds the lease, with nobody left to
+    // give it back: the removal gives it back first.
+    class StubbornLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      failing = false
+      calls: string[] = []
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        if (this.leases.has(device) && this.leases.get(device)?.token !== who.token) throw new Error('leased elsewhere')
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        this.calls.push(`unlock ${device}`)
+        if (this.failing) throw new Error('host unreachable')
+        if (this.leases.get(device)?.token === token) this.leases.delete(device)
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+      constructor() { super(); this.inventory.remove = async (_config: LabConfig, device: string) => { this.listed = this.listed.filter(item => item.name !== device) } }
+    }
+    const lab = new StubbornLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
+    lab.failing = true
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.locks.settle('lab1-sub0-0')
+    expect(lab.leases.has('sub0-0')).toBe(true)
+    // Removed while the host is still unreachable: the removal tries the give once more (it fails, and is recorded); the
+    // row goes either way, the lab's own lease expiring without it.
+    lab.calls.length = 0
+    await svc.boards.remove('user:alice', 'lab1-sub0-0')
+    expect(lab.calls).toEqual(['unlock sub0-0'])
+    expect(svc.boards.list().map(board => board.name)).not.toContain('lab1-sub0-0')
+    // With the host back, a board leaving the list gives its lease back and the backend no longer holds it.
+    const bob = await svc.locks.lock('lab1-sub0-1', 'claude:bob', '调试')
+    lab.failing = false
+    svc.locks.unlock('lab1-sub0-1', { holder: 'claude:bob', token: bob.token })
+    await svc.locks.settle('lab1-sub0-1')
+    expect(lab.leases.has('sub0-1')).toBe(false)
+    await svc.boards.remove('user:alice', 'lab1-sub0-1')
+    expect(lab.leases.has('sub0-1')).toBe(false)
+  })
+
+  it('gives every board\'s lease back when its lab is removed', async () => {
+    // Same loss as a board removal, for a whole lab: a give that failed left a token on a board while nobody holds it,
+    // and removing the lab deletes every row at once. The lab's removal gives each lease back first.
+    class StubbornLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      failing = false
+      calls: string[] = []
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        if (this.leases.has(device) && this.leases.get(device)?.token !== who.token) throw new Error('leased elsewhere')
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        this.calls.push(`unlock ${device}`)
+        if (this.failing) throw new Error('host unreachable')
+        if (this.leases.get(device)?.token === token) this.leases.delete(device)
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const lab = new StubbornLab()
+    const module: Module = { id: 'leased-kind', title: 'leased', setup: core => core.backends.offer({ kind: 'leased', title: '租约实验室', about: '测试用', create: () => lab }) }
+    const { svc } = coreLab({ modules: [module] })
+    svc.backends.add('user:alice', 'lab2', 'leased')
+    await svc.backends.configure('user:alice', 'lab2', { enabled: true, url: 'http://lab.test:8080/dashboard/modules', username: 'admin', password: 'lab-password', devices: 'sub0-*' })
+    const alice = await svc.locks.lock('lab2-sub0-0', 'claude:alice', '调试')
+    lab.failing = true
+    svc.locks.unlock('lab2-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.locks.settle('lab2-sub0-0')
+    expect(lab.leases.has('sub0-0')).toBe(true)
+    // The lab is removed once the host is back: its lease goes back before the rows do.
+    lab.failing = false
+    await svc.backends.removeLab('user:alice', 'lab2')
+    expect(lab.leases.has('sub0-0')).toBe(false)
+    expect(svc.boards.list().map(board => board.name)).not.toContain('lab2-sub0-0')
   })
 
   it('hands a lab that boots by itself the whole file sequence in one call', async () => {

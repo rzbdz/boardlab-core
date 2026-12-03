@@ -268,7 +268,7 @@ export class Kernel {
 
   /**
    * The settings under `<prefix>.`. A module that renamed itself keeps what it had stored under its old name: its
-   * catalog entry's `was` names those too, and `settings('boardctrl.site', ['bsp.site'])` reads and writes the settings
+   * catalog entry's `was` names those too, and `settings('new-name.site', ['old-name.site'])` reads and writes the settings
    * the module had, moving them on the first write rather than losing them on an upgrade.
    */
   settings(prefix: string, previous: string[] = []): Settings {
