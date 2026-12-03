@@ -30,6 +30,7 @@ const toChip = (row: Row): Chip => ({
 })
 export const toAction = (row: Row): Action => ({
   id: Number(row.id), at: String(row.at), actor: String(row.actor), board: str(row.board), kind: String(row.kind),
+  // As the recorder wrote it: a row from before titles existed has none, and its reader names the kind it knows.
   title: str(row.title), detail: str(row.detail), ok: row.ok === 1, message: str(row.message), data: obj(row.data),
 })
 
@@ -70,8 +71,9 @@ export class Boards {
       const name = String(row.name)
       const record: BoardRecord = { backend: str(row.lab) ?? this.lab.backends.defaultId, device: str(row.lab_device) }
       const slotRef = row.slot !== null ? `slot:${Number(row.slot)}` : str(row.lab_slot) ? `${String(row.lab)}/${String(row.lab_slot)}` : null
+      const slotLabel = row.slot !== null ? String(Number(row.slot)) : str(row.lab_slot) ? String(row.lab_slot).split('/').at(-1) ?? null : null
       const board: Board = {
-        name, slot: row.slot === null ? null : Number(row.slot), slotRef, serial: str(row.serial), product: str(row.product),
+        name, slot: row.slot === null ? null : Number(row.slot), slotRef, slotLabel, serial: str(row.serial), product: str(row.product),
         baseMac: str(row.base_mac), soc: str(row.soc), notes: str(row.notes), source: row.source as Board['source'],
         mode: (row.mode === 'fastboot' ? 'download' : row.mode) as BoardMode, lastSeenAt: str(row.last_seen_at), backend: record.backend,
         chips: chips.filter(chip => chip.board === name).map(chip => ({ ...chip })), lease: leases.get(name) ?? null, stepping: this.lab.locks.stepping(name),

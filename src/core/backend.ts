@@ -51,6 +51,12 @@ export interface LabDevice {
   serialConnected: boolean
   /** Its download port, in the `3-2.3` form the download tool's `usb:` selection takes. */
   downloadUsbPath: string | null
+  /**
+   * What a board in this slot can be asked for, as the backend that drives the slot reports it: `reset` (its own
+   * media boots) and `download` (its boot ROM's download mode). A page gates the buttons by it, and a board with no
+   * slot has none. Absent: the page does not know, and offers both.
+   */
+  can?: { reset: boolean, download: boolean }
   /** The backend can debug it (see `debug`): the provider's name, its title and what it offers. */
   debug?: { provider: string, title?: string, kinds: string[] } | null
   ip: string | null

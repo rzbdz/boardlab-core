@@ -129,6 +129,12 @@ export interface Board {
   slotRef: string | null
   /** What the slot this board sits in is called there (`s3`, `5`), as its backend names it; null for a board with no slot. */
   slotLabel?: string | null
+  /**
+   * Whether this backend can reset the board from its slot and enter its download mode (`reset`, `download`): what a
+   * board in this slot can do, as the backend that drives the slot reports it. Absent from a backend that lists no
+   * slots: a board it lists is reset the way it says, not through a slot of boardd's own.
+   */
+  slotActions?: { reset: boolean, download: boolean } | null
   /** Set for a board a backend lists itself (a lab): which lab, its own name for the board, and what it says now. */
   lab: BoardInLab | null
   /**
@@ -182,6 +188,11 @@ export interface BoardInLab {
   canPlan?: boolean
   /** The lab can debug it (see `debug`): the provider's name, its title and what it offers. */
   debug?: { provider: string, title?: string, kinds: string[] } | null
+  /**
+   * What its slot can be asked for, as the backend that drives the slot reports it (see `LabDevice.can`): `reset`
+   * and `download`; null when it does not say. What a page gates the buttons by, beside `empty`.
+   */
+  can?: { reset: boolean, download: boolean } | null
 }
 
 /** A remote lab boardd can use. Its boards are listed from the lab once it is enabled; its password is write-only. */

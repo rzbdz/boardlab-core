@@ -235,6 +235,8 @@ export class Backends {
         canFlashPackage: !!instance.backend.builds?.flash && !device?.empty,
         packages: instance.backend.builds?.flash && !device?.empty ? instance.backend.builds.accepts ?? DEFAULT_PACKAGES : null,
         canPlan: !!instance.backend.builds?.flash && !!instance.backend.builds.plan && !device?.empty,
+        // What its slot can do, as the device's own report says (a local slot's driver; a lab's reset).
+        can: device?.can ?? null,
         // Kept for a page loaded before `Board.debug`: a lab reads it where it always did.
         debug: device?.debug ?? null,
       }
