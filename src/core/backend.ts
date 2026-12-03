@@ -418,6 +418,13 @@ export interface Backend {
   rename?: RenameCapability
   /** For a backend whose boards can be debugged (halt/run/regs, a trace channel, an endpoint other tools connect to). */
   debug?: DebugCapability
+  /**
+   * For a backend that does not list its boards (`inventory`): what can debug board `name`, as `debug.path` would say
+   * it, for `Board.debug` — the page's debug block is shown before a path is asked for, and a board registered by hand
+   * has no listing to carry it. Asked at every state read and must not reach the backend (a remembered answer, not a
+   * call); boardd asks `debug.path` itself before it starts a session.
+   */
+  debugPath?(name: string): { provider: string, title?: string, kinds: string[] } | null
 }
 
 /**

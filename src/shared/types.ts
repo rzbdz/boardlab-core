@@ -128,6 +128,12 @@ export interface Board {
   slotRef: string | null
   /** Set for a board a backend lists itself (a lab): which lab, its own name for the board, and what it says now. */
   lab: BoardInLab | null
+  /**
+   * What can debug it, as its backend reports it: the provider's own name, its title and what it offers. A lab lists it
+   * with the board (also in `lab.debug`, for an older page); a backend that does not list its boards reports it here
+   * too, so every board can carry a debug path, not only a lab's.
+   */
+  debug?: { provider: string, title?: string, kinds: string[] } | null
 }
 
 export interface BoardInLab {

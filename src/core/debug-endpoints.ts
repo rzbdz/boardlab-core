@@ -5,7 +5,7 @@
  */
 import { RawReply, required, type Endpoint } from './api.ts'
 import type { ConsoleSession } from './console.ts'
-import type { DebugCapability } from './debug.ts'
+import type { DebugCapability, DebugPath } from './debug.ts'
 import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 
@@ -45,14 +45,28 @@ export function debugEndpoints(lab: BoardLab): Endpoint[] {
         const action = String(body.action ?? 'path')
         // Reading the path changes nothing on the board; everything else runs under its lock, shown on the board.
         if (action === 'path') return { debug: await debug.path(route.config, route.target) }
+        // The kinds a path reports are what it can run: a name the backend never offered is a mistake, not a run that
+        // fails somewhere on the board (the provider would refuse it, with its own wording and after the lock was taken).
+        if (!['start', 'stop'].includes(action)) {
+          const path = await debug.path(route.config, route.target).catch(() => null)
+          if (path && !path.kinds.includes(action)) throw new BoardError('invalid', `${name} 的调试口没有 ${action}：它提供 ${path.kinds.join(', ') || '没有动作'}`)
+        }
         const held = lab.locks.authorize(name, { holder: caller.holder, token: token(body) })
-        const run = () => {
-          if (action === 'start') return debug.start(route.config, route.target)
+        // A cancel stops the start or the action where the backend can (a console reader, a fetched list): the run's
+        // signal goes into it, so one that hangs is not left holding the board busy until the lock ends it.
+        const run = (signal: AbortSignal) => {
+          if (action === 'start') return debug.start(route.config, route.target, signal)
           if (action === 'stop') return debug.stop(route.config, route.target).then(message => ({ message }))
-          return debug.action(route.config, route.target, action)
+          // A cancel is the stop the contract already promises: a backend whose action is one call that cannot be taken
+          // back stops it there and throws the cancellation, as a lock's end already stops the session the same way.
+          const taken = new AbortController()
+          const end = () => taken.abort(signal.reason)
+          if (signal.aborted) end(); else signal.addEventListener('abort', end, { once: true })
+          return debug.action(route.config, route.target, action, taken.signal)
+            .finally(() => signal.removeEventListener('abort', end))
         }
         // A session follows the lock: once started it is stopped when the lock ends, and stopping it ends that.
-        const result = await lab.kernel.doing([name], 'debug', `调试：${action}`, caller.holder, async () => run(), { lease: held.id })
+        const result = await lab.kernel.doing<DebugPath | { message: string }>([name], 'debug', `调试：${action}`, caller.holder, (_line, signal) => run(signal), { lease: held.id, cancellable: true })
         if (action === 'start') live.add(name)
         if (action === 'stop') live.delete(name)
         lab.kernel.record(caller.holder, name, 'debug', action, true)

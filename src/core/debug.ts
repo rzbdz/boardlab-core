@@ -14,11 +14,14 @@ export type { DebugPath, DebugResult } from '../shared/types.ts'
 export interface DebugCapability {
   /** The board's debug path, if it has one; null for a board with none. */
   path(config: LabConfig, target: BoardTarget): Promise<DebugPath | null>
-  /** Bring the session up (it lives under the board's lock) and say where it is. */
-  start(config: LabConfig, target: BoardTarget): Promise<DebugPath>
+  /**
+   * Bring the session up (it lives under the board's lock) and say where it is. `signal` aborts when the lock ends or
+   * someone cancels: a backend that can stop while starting stops there and throws a `CancelledError`.
+   */
+  start(config: LabConfig, target: BoardTarget, signal?: AbortSignal): Promise<DebugPath>
   stop(config: LabConfig, target: BoardTarget): Promise<string>
-  /** Run one of the `kinds` the path reports. */
-  action(config: LabConfig, target: BoardTarget, action: string): Promise<DebugResult>
+  /** Run one of the `kinds` the path reports; `signal` aborts like `start`'s. */
+  action(config: LabConfig, target: BoardTarget, action: string, signal?: AbortSignal): Promise<DebugResult>
   /**
    * The session's bytes (a trace channel): a console-like session the page shows as it arrives. It is the
    * provider's stream, not a serial console; boards whose real console is the same channel share the bytes.

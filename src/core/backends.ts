@@ -232,7 +232,7 @@ export class Backends {
         canFlashPackage: !!instance.backend.builds?.flash && !device?.empty,
         packages: instance.backend.builds?.flash && !device?.empty ? instance.backend.builds.accepts ?? DEFAULT_PACKAGES : null,
         canPlan: !!instance.backend.builds?.flash && !!instance.backend.builds.plan && !device?.empty,
-        // What can debug it, as the backend lists it: the page's debug row and `boardlab debug` read this.
+        // Kept for a page loaded before `Board.debug`: a lab reads it where it always did.
         debug: device?.debug ?? null,
       }
     } else if (instance.backend.serial.online) {
@@ -240,6 +240,11 @@ export class Backends {
         chip.online = instance.backend.serial.online({ board: board.name, device: board.name, lease: null, die: chip.die, usbPath: chip.downloadUsbPath, port: chip.alias, gate: null })
       }
     }
+    // What can debug it, as its backend reports it: the page's debug row reads this. A backend that lists its boards says
+    // so in the listing; one that does not says so for a board of its own (`debugPath`), so a board registered by hand
+    // carries a debug path too, not only a lab's.
+    const backendBoard = !instance.backend.inventory || instance.backend.lockTarget?.(board.name) === true
+    board.debug = device?.debug ?? (backendBoard ? instance.backend.debugPath?.(board.name) ?? null : null)
   }
 
   /** What the SDK builds a board's backend can boot it with, as last listed (empty: any, or unknown). */

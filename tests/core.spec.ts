@@ -2712,8 +2712,80 @@ describe('a board\'s debug path', () => {
     const { svc } = coreLab({ lab })
     await enable(svc)
     expect(svc.boards.get('lab1-sub0-0').lab?.debug).toEqual({ provider: 'fake-swd', title: 'fake SWD', kinds: ['halt', 'trace'] })
+    // The block is the board's own too, so a page reads one field whatever the backend lists.
+    expect(svc.boards.get('lab1-sub0-0').debug).toEqual({ provider: 'fake-swd', title: 'fake SWD', kinds: ['halt', 'trace'] })
     // A board its lab does not list as debuggable carries no block at all.
     expect(svc.boards.get('lab1-sub0-1').lab?.debug ?? null).toBeNull()
+    expect(svc.boards.get('lab1-sub0-1').debug ?? null).toBeNull()
+  })
+
+  it('carries a debug path on a board registered by hand, as its backend remembers it', async () => {
+    // A backend that does not list its boards has no listing to carry the block, and a board registered by hand with
+    // only a debug path is exactly the one whose page must show it (a board reachable only over header pins).
+    class DebugHere extends Here {
+      // What the board's record names, as the backend registered it: a remembered answer, never a call.
+      debugPath(name: string) { return name === 'by-hand' ? { provider: 'bitbang', title: 'two pins', kinds: ['halt', 'regs'] } : null }
+      debug = {
+        path: async () => ({ provider: 'bitbang', title: 'two pins', kinds: ['halt', 'regs'], running: false, endpoint: null, state: [] }),
+        start: async () => ({ provider: 'bitbang', kinds: ['halt', 'regs'], running: true, endpoint: null, state: [] }),
+        stop: async () => 'stopped',
+        action: async (_config: LabConfig, _target: unknown, action: string) => ({ message: `${action} done` }),
+      }
+    }
+    const here = new DebugHere()
+    const { svc } = coreLab({ here })
+    expect(svc.boards.get('com260').debug ?? null).toBeNull()
+    svc.boards.add('user:alice', { name: 'by-hand', chips: [{ serialPath: '/dev/ttyUSB9' }] })
+    expect(svc.boards.get('by-hand').debug).toEqual({ provider: 'bitbang', title: 'two pins', kinds: ['halt', 'regs'] })
+  })
+
+  it('cancels a debug start the backend is still in, instead of holding the board busy until the lock ends', async () => {
+    class SlowStart extends DebugLab {
+      started = false
+      hung = false
+      constructor() {
+        super()
+        const start = (_config: LabConfig, _target: unknown, signal?: AbortSignal) => {
+          this.started = true
+          return new Promise<never>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => { this.hung = true; reject(signal.reason) }, { once: true })
+          })
+        }
+        this.debug = { ...this.debug, start } as unknown as DebugLab['debug']
+      }
+    }
+    const lab = new SlowStart()
+    const { svc } = coreLab({ lab })
+    await enable(svc)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'user:alice', '调试')
+    const debug = (body: Record<string, unknown>) => svc.api.match('POST', '/api/debug')!.endpoint.handle({
+      body, query: new URLSearchParams(), params: {}, caller: { holder: 'user:alice', local: true },
+      signal: new AbortController().signal, upload: null,
+    }) as Promise<{ debug: unknown }>
+    const pending = debug({ board: 'lab1-sub0-0', action: 'start', token })
+    for (let i = 0; i < 50 && !lab.started; i++) await new Promise(resolve => setTimeout(resolve, 2))
+    expect(lab.started).toBe(true)
+    const cancel = svc.api.match('POST', '/api/cancel')!.endpoint.handle({
+      body: { target: 'lab1-sub0-0' }, query: new URLSearchParams(), params: {}, caller: { holder: 'user:alice', local: true },
+      signal: new AbortController().signal, upload: null,
+    })
+    await expect(pending).rejects.toThrow(/已取消/)
+    await cancel
+    expect(lab.hung).toBe(true)
+    expect(svc.boards.get('lab1-sub0-0').busy ?? null).toBeNull()
+  })
+
+  it('refuses an action a path does not offer, before the lock is used', async () => {
+    const lab = new DebugLab()
+    const { svc } = coreLab({ lab })
+    await enable(svc)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'user:alice', '调试')
+    const reply = () => svc.api.match('POST', '/api/debug')!.endpoint.handle({
+      body: { board: 'lab1-sub0-0', action: 'flash', token }, query: new URLSearchParams(), params: {}, caller: { holder: 'user:alice', local: true },
+      signal: new AbortController().signal, upload: null,
+    })
+    await expect(reply()).rejects.toThrow(/没有 flash：它提供 halt, trace/)
+    expect(svc.boards.get('lab1-sub0-0').busy ?? null).toBeNull()
   })
 
   it('stops a session its lock ended, so a board is never left debugged by nobody', async () => {
