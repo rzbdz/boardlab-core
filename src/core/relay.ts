@@ -54,9 +54,12 @@ export class Relay {
 
   /** `signal` stops a backend still waiting (for a person, say): the lock it runs under ended. */
   reset(target: string, caller: Caller, signal?: AbortSignal) { return this.control(target, caller, 'reset', signal) }
-  fastboot(target: string, caller: Caller, signal?: AbortSignal) { return this.control(target, caller, 'fastboot', signal) }
+  /** Put a board into its boot ROM's download mode (see `RelayCapability.enterDownload`). */
+  download(target: string, caller: Caller, signal?: AbortSignal) { return this.control(target, caller, 'download', signal) }
+  /** The old name of `download`, for clients written before it: the same operation, the same log entry. */
+  fastboot(target: string, caller: Caller, signal?: AbortSignal) { return this.download(target, caller, signal) }
 
-  async control(target: string, caller: Caller, kind: 'reset' | 'fastboot', signal?: AbortSignal) {
+  async control(target: string, caller: Caller, kind: 'reset' | 'download', signal?: AbortSignal) {
     const lease = this.lab.locks.authorize(target, caller)
     const route = this.lab.backends.route(target)
     const action = kind === 'reset' ? 'reset' : 'download'
@@ -80,7 +83,7 @@ export class Relay {
       done()
     }
     this.lab.kernel.record(lease.holder, target, kind, detail, true, message)
-    if (route.isBoard) this.lab.boards.setMode(target, kind === 'reset' ? 'normal' : 'fastboot')
+    if (route.isBoard) this.lab.boards.setMode(target, kind === 'reset' ? 'normal' : 'download')
     this.lab.kernel.changed(target)
     // A reset or a download mode is an operation like any other: one a person took the board by force for ends here.
     this.lab.locks.finishOperation(target)

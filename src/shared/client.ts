@@ -446,6 +446,9 @@ export class BoardsClient {
   confirm(board: string, note?: string, request?: string | null) { return this.call<{ message: string }>('POST', '/api/confirm', { board, note, request }) }
   channels(board: string) { return this.call<BoardChannels>('GET', `/api/relay?board=${encodeURIComponent(board)}`) }
   setChannel(board: string, channel: string, action: string, ms?: number | null, token?: string | null) { return this.call<{ message: string }>('POST', '/api/relay', { board, channel, action, ms: ms ?? undefined, token }) }
+  /** Stop the board's own system in the boot ROM's download mode (the old name, for clients written before it). */
+  download(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/download', { board, token }) }
+  /** `download`'s old name and path: the same operation, so a client written before it keeps working. */
   fastboot(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/fastboot', { board, token }) }
   send(board: string, input: { die?: string, text: string, newline?: boolean, wait?: string, timeoutMs?: number, token?: string | null }) { return this.call<SendResult>('POST', '/api/send', { board, ...input }) }
   /** Keystrokes for the board's console, sent as they are (needs the lock). */

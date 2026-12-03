@@ -7,7 +7,8 @@
 export const API_VERSION = 1
 
 export type LeaseStatus = 'held' | 'released' | 'stolen'
-export type BoardMode = 'unknown' | 'normal' | 'resetting' | 'fastboot'
+/** What a board is doing: its own system, restarting, or stopped in the boot ROM's download mode. */
+export type BoardMode = 'unknown' | 'normal' | 'resetting' | 'download'
 export type BoardSource = 'import' | 'scan' | 'manual' | 'lab'
 
 export interface Lease {

@@ -118,12 +118,17 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'reset', usage: ['reset <board> | fastboot <board>\t需要持有锁'],
+    name: 'reset', usage: ['reset <board> | download <board>\t需要持有锁'],
     async run({ client, out, target, token }) { await client.reset(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已复位`)) },
   },
   {
+    name: 'download', usage: [],
+    async run({ client, out, target, token }) { await client.download(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入下载模式（停在 boot ROM 等下载文件）`)) },
+  },
+  {
+    // The verb this command had before it was named after what it does: still accepted, and hidden from the help.
     name: 'fastboot', usage: [],
-    async run({ client, out, target, token }) { await client.fastboot(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入下载模式（停在 boot ROM 等下载文件）`)) },
+    async run({ client, out, target, token }) { await client.download(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入下载模式（停在 boot ROM 等下载文件）`)) },
   },
   {
     name: 'relay',

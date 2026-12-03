@@ -25,6 +25,8 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
   const who = (holder: string, body: any) => ({ holder, token: token(body) })
   // A board by its name or its slot (`<host>/s3`, `slot:5`).
   const board = (body: any) => lab.boards.resolve(required(body.board, 'board'))
+  // One operation, whichever path asked for it: stopping the board's own system in the boot ROM's download mode.
+  const downloadMode = async (body: any, caller: { holder: string }) => { const name = board(body); await doing(name, 'download', '进下载模式中', caller.holder, body, signal => lab.relay.download(name, who(caller.holder, body), signal), false, 'download') }
   const named = (value: string | null, what = 'board') => lab.boards.resolve(required(value, what))
   // An operation on one board under its lock, shown on it while it runs. Only the lock's holder gets that far, so
   // someone refused never marks the board busy for the holder meanwhile.
@@ -135,7 +137,9 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
 
     // ---------- relay ----------
     { method: 'POST', path: '/api/reset', about: '复位', handle: async ({ body, caller }) => { const name = board(body); await doing(name, 'reset', '复位中', caller.holder, body, signal => lab.relay.reset(name, who(caller.holder, body), signal), false, 'reset') } },
-    { method: 'POST', path: '/api/fastboot', about: '进下载模式', handle: async ({ body, caller }) => { const name = board(body); await doing(name, 'fastboot', '进下载模式中', caller.holder, body, signal => lab.relay.fastboot(name, who(caller.holder, body), signal), false, 'download') } },
+    { method: 'POST', path: '/api/download', about: '进下载模式（停在 boot ROM 等下载文件）', handle: ({ body, caller }) => downloadMode(body, caller) },
+    // The path this operation had before it was named after what it does; a page or a script written against it still works.
+    { method: 'POST', path: '/api/fastboot', about: '进下载模式（/api/download 的旧路径）', handle: ({ body, caller }) => downloadMode(body, caller) },
     { method: 'GET', path: '/api/relay', about: '板子的继电器和按钮（后端能单独控制时）', handle: ({ query }) => lab.relay.channels(named(query.get('board'))) },
     {
       method: 'POST', path: '/api/relay', about: '控制板子的一个继电器或按钮：on、off、toggle、pulse、press、release、click（要拿锁）',

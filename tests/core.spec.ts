@@ -371,11 +371,13 @@ describe('remote labs', () => {
     await expect(svc.relay.reset('lab1-sub0-0', { holder: 'claude:s1' })).rejects.toThrow(/请先拿/)
     const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
     const claude = { holder: 'claude:s1', token }
+    await svc.relay.download('lab1-sub0-0', claude)
+    expect(svc.boards.get('lab1-sub0-0').mode).toBe('download')
+    // The old name does the same operation, and is recorded as the same one: a client written before it is not a second kind.
     await svc.relay.fastboot('lab1-sub0-0', claude)
-    expect(svc.boards.get('lab1-sub0-0').mode).toBe('fastboot')
     await svc.relay.reset('lab1-sub0-0', claude)
-    expect(lab.calls.slice(1)).toEqual(['fastboot sub0-0', 'reset sub0-0'])
-    expect(svc.boards.detail('lab1-sub0-0').actions.filter(action => action.kind === 'reset' || action.kind === 'fastboot').map(action => action.detail)).toEqual(['lab1 sub0-0', 'lab1 sub0-0'])
+    expect(lab.calls.slice(1)).toEqual(['fastboot sub0-0', 'fastboot sub0-0', 'reset sub0-0'])
+    expect(svc.boards.detail('lab1-sub0-0').actions.filter(action => action.kind === 'reset' || action.kind === 'download').map(action => action.detail)).toEqual(['lab1 sub0-0', 'lab1 sub0-0', 'lab1 sub0-0'])
 
     expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'root@board-a' })).toMatchObject({ matched: true })
     expect(lab.sent).toEqual(['sub0-0: uname -a\n'])
@@ -424,9 +426,9 @@ describe('remote labs', () => {
     await enable(svc)
     const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
     lab.learned = '7-1.4'
-    await svc.relay.fastboot('lab1-sub0-0', { holder: 'claude:s1', token })
+    await svc.relay.download('lab1-sub0-0', { holder: 'claude:s1', token })
     expect(svc.boards.get('lab1-sub0-0').chips[0]!.downloadUsbPath).toBe('7-1.4')
-    expect(svc.boards.detail('lab1-sub0-0').actions.find(action => action.kind === 'fastboot')?.message).toBe('下载口 7-1.4')
+    expect(svc.boards.detail('lab1-sub0-0').actions.find(action => action.kind === 'download')?.message).toBe('下载口 7-1.4')
     await svc.backends.sync('lab1')
     expect(svc.boards.get('lab1-sub0-0').chips[0]!.downloadUsbPath).toBe('7-1.4')
     await svc.consoles.send('lab1-sub0-0', { holder: 'claude:s1', token }, { text: 'uname -a', wait: 'root@board-a' })
