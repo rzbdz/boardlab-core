@@ -5,11 +5,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Board, DiscoveryContext, DiscoveryMethod, DiscoveryValues, LabPorts, LabSettings, Proposal } from '../shared/types.ts'
-import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, type Backend, type BoardTarget, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots } from './backend.ts'
+import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, noticing, type Backend, type BoardTarget, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots, type Progress } from './backend.ts'
 import { transaction } from './db.ts'
 import { checkDiscoveryContext, checkedValues, chosenMethod, HOST } from './discovery.ts'
 import { customValues, labConfig, missingLabels, readableValues, savedFields } from './labfields.ts'
-import { attentionIn } from './relay.ts'
 import { Leases } from './leases.ts'
 import { renameBoard } from './rename.ts'
 import { BoardError, BusyError, CancelledError } from './errors.ts'
@@ -316,8 +315,8 @@ export class Backends {
     let out: { device: string, message: string }
     const { notice, done } = this.lab.relay.asking(board, signal)
     try {
-      // Every progress line, not only the ask: the backend also says when the person is done, and that clears it.
-      out = await refresh(route.config, route.target, options, line => attentionIn(notice, line), signal)
+      // The backend says what a person is asked to do on the progress it reports (see `Progress`); core forwards it.
+      out = await refresh(route.config, route.target, options, noticing(() => {}, ask => notice(ask?.message ?? null, ask?.request ?? null)), signal)
     } catch (error) {
       this.lab.kernel.record(lease.holder, board, 'refresh', detail, false, (error as Error).message)
       throw new BoardError('hardware', (error as Error).message)
@@ -521,17 +520,17 @@ export class Backends {
    * and slots it may touch (`targets`) show it as their state while it runs, and nothing else starts on them.
    */
   private async finding(actor: string, id: string, kind: string, targets: string[], label: string, start: string, detail: string,
-    search: (progress: (line: string) => void, registered: (device: string) => void, signal: AbortSignal) => Promise<{ message: string, found: LabFinding[] }>) {
+    search: (progress: Progress, registered: (device: string) => void, signal: AbortSignal) => Promise<{ message: string, found: LabFinding[] }>) {
     if (this.discoveries.get(id)?.running) throw new BoardError('conflict', `实验室 ${id} 已经在发现板子`)
     const stop = new AbortController()
     this.findingStops.set(id, stop)
     const report = (line: string, running = true) => {
       this.discoveries.set(id, { running, line, at: this.lab.kernel.iso() })
-      // The same reader as a reset, a refresh and a boot: a search whose method asks a person has its ask shown, and
-      // cleared once the line says they are done. One parser for the backend's words, in one place (`attentionIn`).
-      if (running) attentionIn((message, request) => this.lab.relay.attend(`lab:${id}`, message, request ?? null), line)
       this.lab.kernel.changed(null)
     }
+    // A search whose method asks a person says so on the progress it reports (see `Progress`); it shows on the lab,
+    // as a reset's ask shows on its board.
+    const progress = noticing((line: string) => report(line), ask => this.lab.relay.attend(`lab:${id}`, ask?.message ?? null, ask?.request ?? null))
     report(start)
     let result: { message: string, found: LabFinding[] }
     const registered: string[] = []
@@ -539,7 +538,7 @@ export class Backends {
     const onRegistered = (device: string) => { registered.push(device); void this.sync(id, actor).catch(() => {}) }
     // A person's cancel and the lock's end both stop it: whichever comes first.
     const run = (line: (text: string) => void, signal: AbortSignal) => search(
-      text => { report(text); line(text) }, onRegistered, AbortSignal.any([signal, stop.signal]))
+      noticing(text => { report(text); line(text) }, progress.notice), onRegistered, AbortSignal.any([signal, stop.signal]))
     // A search stops when it is told to, so the boards it holds can be cancelled one by one too (`Kernel.cancel`).
     try { result = targets.length ? await this.lab.kernel.doing(targets, kind === 'lab-discover' ? 'discover' : 'rebuild', label, actor, run, { cancellable: true }) : await run(() => {}, stop.signal) }
     catch (error) {
@@ -556,6 +555,8 @@ export class Backends {
       throw new BoardError('hardware', (error as Error).message)
     } finally {
       this.findingStops.delete(id)
+      // Whatever the search asked of a person is over with it.
+      this.lab.relay.attend(`lab:${id}`, null)
     }
     // A new search replaces the instance's earlier proposals.
     const scanId = `lab:${id}:${randomUUID()}`

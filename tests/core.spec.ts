@@ -23,7 +23,7 @@ import { serve } from '../src/server/http.ts'
 import { RawReply } from '../src/core/api.ts'
 import { parseConfig } from '../src/server/config.ts'
 import { createModules, instances, type CatalogEntry } from '../src/server/catalog.ts'
-import { deviceFilter, type Backend, type BoardTarget, type BootFile, type DiscoveryCapability, type DownloadCapability, type LabConfig, type LabDevice, type LabSlots, type PortTiming, type RelayCapability, type RenameCapability } from '../src/core/backend.ts'
+import { deviceFilter, type Backend, type BoardTarget, type BootFile, type DiscoveryCapability, type DownloadCapability, type LabConfig, type LabDevice, type LabSlots, type PortTiming, type Progress, type RelayCapability, type RenameCapability } from '../src/core/backend.ts'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'boardlab-core-')) })
@@ -916,14 +916,14 @@ describe('remote labs', () => {
   })
 
   it('goes on to what a person was asked straight after a discovery that asked, and clears it when they are done', async () => {
-    // A discovery's own progress is watched for the ask in `backends.finding`; the message that the ask is over has to
-    // be seen by the same reader, or the board keeps asking after the person did what it wanted.
+    // A discovery says its ask through the progress it reports (`Progress.notice`); core shows it on the lab and
+    // clears it when the backend says it is over, or when the search ends.
     const lines: string[] = []
     class AskingLab extends FakeLab {
-      async run(_config: LabConfig, _method: string, _values: Record<string, string>, _context: unknown, progress: (line: string) => void) {
-        progress('ACTION NEEDED: put the board into download mode (request ab12cd34ef56)')
-        progress('slot s4: confirmed by a person')
+      async run(_config: LabConfig, _method: string, _values: Record<string, string>, _context: unknown, progress: Progress) {
+        progress.notice?.({ message: 'put the board into download mode', request: 'ab12cd34ef56' })
         progress('looking at the consoles')
+        progress.notice?.(null)
         return { message: 'done', found: [] }
       }
       discovery = { methods: async () => [{ id: 'one', title: '一个方法', about: '', fields: [] }], run: this.run.bind(this), register: async () => {} }
@@ -949,7 +949,7 @@ describe('remote labs', () => {
         ]
       }
       async run(_config: LabConfig, method: string, values: { host?: string, prefer?: string }, context: { host?: string | null }, progress: (line: string) => void, _registered?: unknown, signal?: AbortSignal) {
-        progress('ACTION NEEDED (board 1): put ONE unregistered board into download mode')
+        progress('请把一块没登记的板子切到下载模式')
         const host = context.host ?? values.host
         this.calls.push(`discover ${method}${method === 'human' ? ` ${host}` : ''}`)
         if (values.prefer) this.calls.push(`prefer ${values.prefer}`)
@@ -998,7 +998,7 @@ describe('remote labs', () => {
     const seen: string[] = []
     svc.events.on('event', () => { const line = svc.backends.labSettings()[0]!.discovery?.line; if (line && seen.at(-1) !== line) seen.push(line) })
     expect(await svc.backends.discover('user:alice', 'lab1', true, { method: 'human', host: 'lab-9' })).toEqual({ message: '发现 1 块新板子', proposals: 1, registered: [] })
-    expect(seen.slice(0, 2)).toEqual(['人工发现（lab-9）', 'ACTION NEEDED (board 1): put ONE unregistered board into download mode'])
+    expect(seen.slice(0, 2)).toEqual(['人工发现（lab-9）', '请把一块没登记的板子切到下载模式'])
     expect(svc.backends.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '发现 1 块新板子' })
     // Nothing is registered until the proposal is applied, under the name the person gives.
     expect(svc.boards.list().map(board => board.name)).not.toContain('lab1-sub0-9')

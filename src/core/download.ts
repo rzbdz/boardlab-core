@@ -7,10 +7,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import type { Firmware } from '../shared/types.ts'
-import { DEFAULT_PACKAGES, takesPackage, type BootFile, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type RunReport } from './backend.ts'
+import { DEFAULT_PACKAGES, takesPackage, type BootFile, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type Progress, type RunReport } from './backend.ts'
 import { BoardError, CancelledError, isCancelled } from './errors.ts'
 import { firmwareOf, verifiedFirmware } from './firmware.ts'
-import { attentionIn } from './relay.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
 
@@ -276,14 +275,15 @@ export class Download {
 
   /** The progress of a backend's build or flash: shown on the board, with what a person is asked to do. */
   follow(board: string, line?: (text: string) => void) {
-    return (text: string) => {
+    const progress = ((text: string) => {
       const shown = text.replace(/^\s*\[\s*[\d.]+s\]\s*/, '').slice(0, 200)
       this.progressLines.set(board, shown)
       line?.(shown)
-      // The backend's own words for an ask, read in one place (`attentionIn`): this path and a refresh say it alike.
-      attentionIn((message, request) => this.lab.relay.attend(board, message, request ?? null), text)
       this.lab.kernel.changed(board)
-    }
+    }) as Progress
+    // What the backend says about a person, on the same progress stream: this path and a refresh say it alike.
+    progress.notice = ask => this.lab.relay.attend(board, ask?.message ?? null, ask?.request ?? null)
+    return progress
   }
 
   /** A backend's build or flash ended: its progress goes, and what the board runs now is unknown. */

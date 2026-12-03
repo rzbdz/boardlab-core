@@ -89,6 +89,28 @@ export interface BootFile {
 /** How long a RAM boot waits for the download port between files. */
 export interface PortTiming { firstMs: number, laterMs: number, waitMs: number }
 
+/**
+ * What a backend asks a person for while a run waits on them, when it says so through `Progress.notice`: its message,
+ * and the id it answers by (so a confirmation that arrives late resolves to what the backend answered). Core never
+ * reads a backend's words for it.
+ */
+export interface Ask { message: string, request?: string | null }
+/** A progress function that also may notice an ask. */
+export interface Progress {
+  (line: string): void
+  /** Notices an ask on the same progress stream (see `Ask`). Absent when the caller wants none. */
+  notice?: (ask: Ask | null) => void
+}
+/**
+ * A progress function that also notices an ask: core builds it with this, giving it the notice to call, so a backend
+ * says an ask through `progress.notice` and core never reads a backend's words.
+ */
+export function noticing(progress: (line: string) => void, notice?: (ask: Ask | null) => void): Progress {
+  const fn = progress as Progress
+  if (notice) fn.notice = notice
+  return fn
+}
+
 /** What a backend tells boardd as it happens. */
 export type LabNews =
   | { kind: 'ports', host: string, added: string[], removed: string[] }
@@ -220,7 +242,7 @@ export interface InventoryCapability {
    * its lease. `name` renames it, `rename` names it after what was read. Returns its name afterwards. `signal` aborts
    * once that lease is released or stolen.
    */
-  refresh?(config: LabConfig, target: BoardTarget, options: { name?: string | null, rename?: boolean }, progress: (line: string) => void, signal?: AbortSignal): Promise<{ device: string, message: string }>
+  refresh?(config: LabConfig, target: BoardTarget, options: { name?: string | null, rename?: boolean }, progress: Progress, signal?: AbortSignal): Promise<{ device: string, message: string }>
   /** For a backend that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */
   remove?(config: LabConfig, device: string): Promise<void>
 }
@@ -272,7 +294,7 @@ export interface DiscoveryCapability {
    * `registered`; whatever it could not register comes back as findings for a person to apply.
    */
   run(config: LabConfig, method: string, values: DiscoveryValues, context: DiscoveryContext,
-    progress: (line: string) => void, registered?: (device: string) => void, signal?: AbortSignal): Promise<{ message: string, found: LabFinding[] }>
+    progress: Progress, registered?: (device: string) => void, signal?: AbortSignal): Promise<{ message: string, found: LabFinding[] }>
   /** Register a board a scan found, under `name` (the backend's own name for it). */
   register(config: LabConfig, finding: LabFinding, name: string): Promise<void>
   /**
@@ -292,7 +314,7 @@ export interface DiscoveryCapability {
    * wiring and are never reset; boards whose console is gone are forgotten; free consoles are searched again. boardd
    * then runs it while others hold boards on the host.
    */
-  rebuild?(config: LabConfig, host: string, progress: (line: string) => void, registered?: (device: string) => void, options?: { keepInUse: boolean }, signal?: AbortSignal): Promise<{ message: string, found: LabFinding[] }>
+  rebuild?(config: LabConfig, host: string, progress: Progress, registered?: (device: string) => void, options?: { keepInUse: boolean }, signal?: AbortSignal): Promise<{ message: string, found: LabFinding[] }>
   /** `rebuild` can keep the boards in use (`keepInUse`). */
   keepsInUse?: boolean
 }
@@ -339,21 +361,21 @@ export interface BuildsCapability {
    * carries by default (a person adds `maxcpus=1` or a `dyndbg` term without editing the SDK's configuration).
    * `brk` stops the boot at a break point.
    */
-  boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: 'load' | 'download', variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: (line: string) => void, signal?: AbortSignal, report?: RunReport): Promise<string>
+  boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: 'load' | 'download', variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: Progress, signal?: AbortSignal, report?: RunReport): Promise<string>
   /** Where an SDK's boot recipe can stop early (`breaker: NAME` in the recipe), for debugging one stage on its own. */
   breaks?(config: LabConfig, sdk: string): Promise<{ load: string[], download: string[] }>
   /**
    * For a backend that can flash a whole package (an image archive its flasher writes to the board's storage): write
    * `pkg` to the board, reporting progress lines (some with `NN%`). `signal` aborts it, for a backend that can stop.
    */
-  flash?(config: LabConfig, target: BoardTarget, pkg: FlashPackage, progress: (line: string) => void, signal?: AbortSignal, report?: RunReport): Promise<string>
+  flash?(config: LabConfig, target: BoardTarget, pkg: FlashPackage, progress: Progress, signal?: AbortSignal, report?: RunReport): Promise<string>
   /** The packages `flash` takes; without it, http(s) links and files sent to boardd, of any name. */
   accepts?: PackageKinds
   /**
    * What flashing `pkg` would write, without touching the board: its media and their partitions, as the backend reads
    * the package. It may have to fetch the package first (`progress` says so).
    */
-  plan?(config: LabConfig, target: BoardTarget, pkg: FlashPackage, progress: (line: string) => void, signal?: AbortSignal): Promise<FlashPlan>
+  plan?(config: LabConfig, target: BoardTarget, pkg: FlashPackage, progress: Progress, signal?: AbortSignal): Promise<FlashPlan>
 }
 
 export type { FlashMedium, FlashPartition, FlashPlan } from '../shared/types.ts'
@@ -419,7 +441,7 @@ export interface Backend {
    * said when it succeeded, throw when it failed (a `CancelledError` when it was cancelled). `signal` aborts when someone
    * cancels it. A backend without this leaves such a run marked interrupted.
    */
-  follow?(config: LabConfig, target: BoardTarget, handle: string, progress: (line: string) => void, signal: AbortSignal): Promise<string>
+  follow?(config: LabConfig, target: BoardTarget, handle: string, progress: Progress, signal: AbortSignal): Promise<string>
   news?: NewsCapability
   /** A backend whose own record names the board: renaming it there too. */
   rename?: RenameCapability

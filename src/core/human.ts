@@ -1,7 +1,7 @@
 /**
  * The record of what asked a person for work, and how it ended: one archive for every way a request reaches a boardd.
  * An agent files one through a module's API; the core's relay files one when a backend stops and waits for somebody
- * (`ACTION NEEDED: press RESET …`). Both are the same row, and a second source — a lab's own helpdesk pushing asks in —
+ * (a backend waits for someone to press RESET, say). Both are the same row, and a second source — a lab's own helpdesk pushing asks in —
  * adds a caller, not a table.
  *
  * The archive lives in the core because more than the module reads it: a backend's attention reaches it through the
