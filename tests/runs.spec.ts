@@ -59,7 +59,7 @@ describe('runs', () => {
     const { fake, flashes } = backend()
     const svc = lab(fake)
     const { running } = await flash(svc, 'client-run-0001')
-    expect(svc.boards.get('b1').busy).toMatchObject({ id: 'client-run-0001', kind: 'boot' })
+    expect(svc.boards.get('b1').busy).toMatchObject({ id: 'client-run-0001', kind: 'flash' })
     expect(svc.boards.get('b1').run).toMatchObject({ id: 'client-run-0001', status: 'running', boards: ['b1'], by: 'claude:s1' })
     expect(svc.kernel.runs.get('client-run-0001')).toMatchObject({ handle: 'job-7' })
     flashes[0]!.ok()
@@ -132,7 +132,7 @@ describe('runs', () => {
     await tick()
     expect(after.boards.get('b1').busy).toBeNull()
     expect(after.kernel.runs.get('client-run-0004')).toMatchObject({ status: 'succeeded', message: 'written after all' })
-    expect(after.boards.detail('b1').actions[0]).toMatchObject({ kind: 'boot', ok: true })
+    expect(after.boards.detail('b1').actions[0]).toMatchObject({ kind: 'flash', ok: true })
   })
 
   it('keeps a board busy while a worker being replaced still runs on it, and takes the run once that worker goes quiet', async () => {

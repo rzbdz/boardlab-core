@@ -252,8 +252,11 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         const methods = await lab.backends.buildMethods(name, required(body.sdk, 'sdk'))
         const method = typeof body.method === 'string' && body.method ? body.method : methods?.find(item => item.ready)?.id ?? methods?.[0]?.id ?? 'load'
         const way = methods?.find(item => item.id === method)
+        // The run's kind follows its record: a way that writes the board is a flash, and the contract's own
+        // `download` (a backend that reports no ways) was one too. Never the label, which is the backend's own.
+        const kind = way ? way.writes ? 'flash' : 'boot' : method === 'download' ? 'flash' : 'boot'
         const label = way ? `${way.title}中` : method === 'download' ? '刷机中' : '启动中'
-        return { output: await doing(name, way?.writes ? 'flash' : 'boot', label, caller.holder, body, (signal, line, context) => lab.download.build(name, who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method, variant: optional(body.variant), brk: optional(body.brk), bootArgs: optional(body.bootArgs) }, signal, line, context), true, 'build') }
+        return { output: await doing(name, kind, label, caller.holder, body, (signal, line, context) => lab.download.build(name, who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method, variant: optional(body.variant), brk: optional(body.brk), bootArgs: optional(body.bootArgs) }, signal, line, context), true, 'build') }
       },
     },
     {
@@ -263,7 +266,8 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         // `layout`: a preset's medium (one layout the package carries), so only that one is written.
         const layout = typeof body.layout === 'string' ? body.layout : null
         const input = { ...packageInput(body), partitions, layout, reset: body.reset === true }
-        return { output: await doing(name, 'boot', '刷机中', caller.holder, body, (signal, line, context) => lab.download.flashPackage(name, who(caller.holder, body), input, signal, line, context), true, 'flash') }
+        // A page tells a flash from a boot by the run's kind, not its label.
+        return { output: await doing(name, 'flash', '刷机中', caller.holder, body, (signal, line, context) => lab.download.flashPackage(name, who(caller.holder, body), input, signal, line, context), true, 'flash') }
       },
     },
 

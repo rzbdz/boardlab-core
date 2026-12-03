@@ -240,7 +240,7 @@ describe('cancelling an operation', () => {
     refuse = 'the host is past the point where it can stop'
     const { running: second } = await flash()
     await expect(call(svc, '/api/cancel', 'user:bob', { target: 'b1' })).rejects.toMatchObject({ code: 'hardware', message: expect.stringContaining('past the point') })
-    expect(svc.boards.get('b1').busy).toMatchObject({ kind: 'boot' })
+    expect(svc.boards.get('b1').busy).toMatchObject({ kind: 'flash' })
     finish()
     expect(await second).toMatchObject({ output: 'written' })
     // The run ended with the board free, so the lab's lease is given back where it used to be kept for the next lock.
