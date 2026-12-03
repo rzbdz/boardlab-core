@@ -94,7 +94,7 @@ export async function renameBoard(host: RenameHost, actor: string, board: string
   }
   transaction(db, () => {
     lab.boards.rename(board, name)
-    if (route.isBoard && instance) db.prepare('UPDATE boards SET lab_device=?, lab_token=NULL WHERE name=?').run(device, name)
+    if (route.isBoard && instance) db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(device, name)
     for (const item of aliases) db.prepare('UPDATE chips SET alias=? WHERE board=? AND die=?').run(item.alias, name, item.die)
     const seen = host.devices.get(board)
     if (seen) { host.devices.delete(board); host.devices.set(name, seen) }
@@ -104,7 +104,9 @@ export async function renameBoard(host: RenameHost, actor: string, board: string
   lab.kernel.record(actor, name, 'rename', `${board} → ${name}`, true, message)
   lab.kernel.changed(board)
   lab.kernel.changed(name)
-  // A lab lease dropped by its rename is taken again, and the serial gates follow the lock under the new name.
+  // The lease follows the rename, and the token is kept: a backend that keeps its lease under the new name renews the
+  // same one, and one that dropped it (boardctrl does) refuses the stale token, which `followLease` answers by taking
+  // a fresh lease for the holder. Clearing the token here would lose a lease the backend still had.
   const failures = await lab.locks.settle(name).catch(() => [])
   if (failures.length) message += `；${failures.join('；')}`
   if (route.isBoard && instance) await host.sync(route.id).catch(() => {})

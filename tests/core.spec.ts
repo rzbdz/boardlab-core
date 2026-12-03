@@ -461,6 +461,81 @@ describe('remote labs', () => {
     expect(svc.boards.get('lab1-sub1-0').lease).toBeNull()
   })
 
+  it('keeps a lease it could not give back, and tries again at the next sync', async () => {
+    // A give that fails (the host has just gone away) must not drop the token: the lease is still on the board, and
+    // only a later give can release it. Dropping it would leave the lab's lease held with nobody to renew it.
+    class StubbornLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      failing = false
+      leaseCalls: string[] = []
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        if (this.leases.get(device)?.token !== who.token && this.leases.has(device)) throw new Error('leased elsewhere')
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        this.leaseCalls.push(`lock ${device}`)
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        this.leaseCalls.push(`unlock ${device}`)
+        if (this.failing) throw new Error('host unreachable')
+        if (this.leases.get(device)?.token === token) this.leases.delete(device)
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const lab = new StubbornLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
+    expect(lab.leases.get('sub0-0')?.token).toBe('t1')
+    // She lets go while the host is unreachable: the give fails, and the token stays for the next try.
+    lab.failing = true
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.locks.settle('lab1-sub0-0')
+    expect(lab.leases.get('sub0-0')?.token).toBe('t1')
+    expect(svc.boards.get('lab1-sub0-0').lease).toBeNull()
+    expect(svc.boards.get('lab1-sub0-0').lab?.leaseError).toMatch(/host unreachable/)
+    // The host is back: the next sync gives the same lease back, and the error goes.
+    lab.failing = false
+    await svc.backends.sync('lab1')
+    expect(lab.leases.has('sub0-0')).toBe(false)
+    expect(svc.boards.get('lab1-sub0-0').lab?.leaseError).toBeNull()
+    expect(lab.leaseCalls).toEqual(['lock sub0-0', 'unlock sub0-0', 'unlock sub0-0'])
+  })
+
+  it('keeps the lease token across a rename, so a lease the backend still holds is not lost', async () => {
+    // boardd must not clear the token behind the backend's back: a backend that keeps its lease across a rename would
+    // otherwise have it held with nobody to renew it until its TTL ran out. The token stays, and the sync after the
+    // rename gives the backend the same one; a backend that does drop its lease refuses it and is given a fresh take.
+    class RenamingLab extends FakeLab {
+      token: string | null = null
+      seen: Array<string | null> = []
+      // The backend renames its own record and answers with its new device name (as boardctrl does).
+      rename = { rename: async (_config: LabConfig, _target: { device: string }, to: string) => ({ device: to }) }
+      async lock(_config: LabConfig, _device: string, who: { holder: string, purpose: string, token: string | null }) {
+        this.seen.push(who.token)
+        this.token = who.token ?? this.token ?? 't1'
+        return this.token
+      }
+      async unlock() {}
+      lease = {
+        take: async (_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(_config, device, who),
+        give: async () => {},
+      }
+    }
+    const lab = new RenamingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '调试')
+    // The lease the backend issued for the new lock.
+    expect(lab.token).toBe('t1')
+    lab.seen.length = 0
+    await svc.backends.rename('claude:s1', 'lab1-sub0-0', 'k3-alpha', { holder: 'claude:s1', token })
+    // The sync that follows the rename renews the lease with the token the backend issued, not with null: a lease
+    // that is kept (rather than dropped) by the backend across the rename is thereby kept alive under the new name.
+    expect(lab.seen).toContain('t1')
+  })
+
   it('hands a lab that boots by itself the whole file sequence in one call', async () => {
     class BootingLab extends FakeLab {
       boots: Array<{ files: BootFile[], lease: string | null }> = []
