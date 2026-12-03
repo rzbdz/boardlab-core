@@ -1917,8 +1917,12 @@ describe('renaming a board', () => {
 
   it('adds arbitrary module state without making it part of the core contract', () => {
     const lab = new BoardLab({ db: openDatabase(join(dir, 'state.sqlite')) })
-    lab.addState(() => ({ moduleSpecific: { ready: true } }))
-    expect(lab.state('user:alice')).toMatchObject({ moduleSpecific: { ready: true } })
+    // A module's part is one field named after it (`lab.addState` in its setup), never mixed with the core's own.
+    lab.use({ id: 'probe', title: '探针', setup: (l: BoardLab) => { l.addState(() => ({ moduleSpecific: { ready: true } })); return {} } })
+    expect(lab.state('user:alice')).toMatchObject({ probe: { moduleSpecific: { ready: true } } })
+    // One added outside any module's setup (an older module, boardd's own code) is still at the top level.
+    lab.addState(() => ({ loose: true }))
+    expect(lab.state('user:alice')).toMatchObject({ loose: true })
   })
 })
 

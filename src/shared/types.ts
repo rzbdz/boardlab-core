@@ -127,6 +127,8 @@ export interface Board {
    * keeps the slot's lock, queue and history.
    */
   slotRef: string | null
+  /** What the slot this board sits in is called there (`s3`, `5`), as its backend names it; null for a board with no slot. */
+  slotLabel?: string | null
   /** Set for a board a backend lists itself (a lab): which lab, its own name for the board, and what it says now. */
   lab: BoardInLab | null
   /**

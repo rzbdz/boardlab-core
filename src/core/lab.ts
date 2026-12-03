@@ -87,7 +87,7 @@ export class BoardLab {
    * upgrade left beside this one), and say whether one took it. Undefined on a boardd on its own.
    */
   cancelElsewhere?: (run: string, by: string, pid: number) => Promise<boolean>
-  private readonly stateParts: Array<(you: string) => Record<string, unknown>> = []
+  private readonly stateParts: Array<{ part: (you: string) => Record<string, unknown>, module: string | null }> = []
   private readonly historyParts: Array<(limit: number) => Record<string, unknown>> = []
   private readonly services: Service[] = []
   private stops: Array<() => void> = []
@@ -169,9 +169,19 @@ export class BoardLab {
 
   // ---------- what modules add ----------
 
-  /** Add to what `state` reports: a module's own part of the picture. */
-  addState(part: (you: string) => Record<string, unknown>) { this.stateParts.push(part); this.track(() => this.removeState(part)) }
-  removeState(part: (you: string) => Record<string, unknown>) { this.drop(this.stateParts, part) }
+  /**
+   * Add to what `state` reports: a module's own part of the picture, under the id of the module being set up. A part
+   * added outside any module's setup (boardd's own code, or an older module's direct call) is kept as it is, at the
+   * state's top level, the way such a caller has always been given it.
+   */
+  addState(part: (you: string) => Record<string, unknown>) {
+    const entry = { part, module: this.loader.settingId }
+    this.stateParts.push(entry); this.track(() => this.drop(this.stateParts, entry))
+  }
+  removeState(part: (you: string) => Record<string, unknown>) {
+    const at = this.stateParts.findIndex(entry => entry.part === part)
+    if (at >= 0) this.stateParts.splice(at, 1)
+  }
   addHistory(part: (limit: number) => Record<string, unknown>) { this.historyParts.push(part); this.track(() => this.removeHistory(part)) }
   removeHistory(part: (limit: number) => Record<string, unknown>) { this.drop(this.historyParts, part) }
   /**
@@ -198,7 +208,15 @@ export class BoardLab {
       attention: this.relay.waiting(),
       restored: restoreRecord(this.kernel.db), markets: this.markets.list(),
     }
-    for (const part of this.stateParts) Object.assign(state, part(you))
+    // A module's part is one field, named after the module: `{ local: { slots, scan }, home-assistant: { ha } }`. The
+    // core's own fields are never mixed with a module's, so a page reads module state only where it knows the module.
+    const parts: Record<string, Record<string, unknown>> = {}
+    for (const entry of this.stateParts) {
+      const own = entry.part(you)
+      if (entry.module) parts[entry.module] = { ...(parts[entry.module] ?? {}), ...own }
+      else Object.assign(state, own)
+    }
+    for (const [id, own] of Object.entries(parts)) (state as State & Record<string, unknown>)[id] = own
     return state
   }
 

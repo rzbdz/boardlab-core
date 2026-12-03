@@ -253,6 +253,8 @@ export class Loader {
   private readonly order: string[] = []
   /** The module being set up right now, if any: what a direct `lab.…` registration is recorded with. */
   private setting: Context | null = null
+  /** Its id: what a module's own state is filed under while it is being set up, and never again after. */
+  get settingId(): string | null { return this.setting?.id ?? null }
 
   /**
    * The effects running right now, outermost first: what is registered inside one belongs to it, not to the module, so
