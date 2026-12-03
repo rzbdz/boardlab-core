@@ -123,7 +123,7 @@ const commands: Command[] = [
   },
   {
     name: 'fastboot', usage: [],
-    async run({ client, out, target, token }) { await client.fastboot(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入 fastboot`)) },
+    async run({ client, out, target, token }) { await client.fastboot(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入下载模式（停在 boot ROM 等下载文件）`)) },
   },
   {
     name: 'relay',
