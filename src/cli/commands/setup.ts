@@ -157,7 +157,7 @@ function cliVersion(): ReleaseIdentity {
 
 const version: Command = {
   name: 'version', noBoard: true,
-  usage: ['version\t这个 boardlab 命令行的版本，和它连的 boardd 的版本（有新版时说一声）'],
+  usage: ['version\t这个 boardlab 命令行的版本，和它连的 boardd 的版本（不一样或差了版本时说一声，有新版也说）'],
   async run({ client, out }) {
     const mine = cliVersion()
     let boardd: { version?: string, revision?: string, newer?: boolean, latest?: { version: string } | null } | null = null, error: string | null = null
@@ -165,11 +165,17 @@ const version: Command = {
     // The API version a boardd serves: a client and a boardd of different ones are upgraded to the same release.
     let api: { version: string, revision: string, api: number } | null = null
     try { api = await client.call('GET', '/api/version') } catch {}
-    out({ cli: mine, boardd, api, error }, () => {
+    // A CLI and a boardd that are not the same release: the version decides, and the same version with another
+    // revision is another build of it (an RC cut from the same commit). An agent on one machine with a boardd on
+    // another finds out here rather than from a command that behaves unlike its help. A boardd of an older release
+    // has no `/api/system/version` (the system module brings it), and the API check below already says that.
+    const differs = !!boardd?.version && (boardd.version !== mine.version || (boardd.revision && boardd.revision !== mine.revision))
+    out({ cli: mine, boardd, api, error, differs }, () => {
       console.log(`boardlab ${mine.version}（${mine.revision}）`)
       if (boardd?.version) console.log(`boardd   ${boardd.version}（${boardd.revision}）${boardd.newer && boardd.latest ? `，有新版 ${boardd.latest.version}：boardlab update` : ''}`)
       else console.log(`boardd   ${error ? `连不上：${error}` : '没有版本信息（老版本，或者没装 system 模块）'}`)
       if (api && api.api !== API_VERSION) console.log(`接口     这个 CLI 用 API ${API_VERSION}，boardd 提供 ${api.api}：把两边升级到同一个版本再用`)
+      if (differs) console.log('版本     命令行的和 boardd 的不是同一个版本：在这台机器上 boardlab update，或让 boardd 升级到同一个版本')
     })
   },
 }

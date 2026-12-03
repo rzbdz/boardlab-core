@@ -1,0 +1,68 @@
+/**
+ * `boardlab version`: what this CLI is, what the boardd it reaches is, and whether those are the same release. A CLI
+ * and a boardd one release apart behave differently from their shared help; this command is where a person (or an
+ * agent on another machine) finds that out before a command surprises them.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { presentRelease, setupCommands } from '../src/cli/commands/setup.ts'
+import type { CommandContext } from '../src/cli/command.ts'
+import { API_VERSION } from '../src/shared/types.ts'
+
+const command = () => setupCommands.commands.find(item => item.name === 'version')!
+
+/** Run `version` against a boardd answering `answer` (or failing), returning its JSON and its printed lines. */
+async function run(mine: { version: string, revision: string }, answers: { system?: unknown, api?: unknown }) {
+  presentRelease(() => mine)
+  const values: unknown[] = []
+  const lines: string[] = []
+  const client = {
+    call: async (_method: string, path: string) => {
+      if (path === '/api/system/version') {
+        if (answers.system === undefined) throw new Error('connect ECONNREFUSED')
+        return answers.system
+      }
+      if (path === '/api/version') {
+        if (answers.api === undefined) throw new Error('not found')
+        return answers.api
+      }
+      throw new Error(`unexpected ${path}`)
+    },
+  }
+  const log = console.log
+  console.log = (line: string) => lines.push(line)
+  try {
+    await command().run({ client, out: (value: unknown, text: () => void) => { values.push(value); text() } } as unknown as CommandContext)
+  } finally { console.log = log }
+  return { value: values[0] as Record<string, unknown>, lines }
+}
+
+afterEach(() => { presentRelease(() => ({ version: 'dev', revision: 'dev' })) })
+
+describe('boardlab version', () => {
+  it('says when the CLI and the boardd are not the same release', async () => {
+    const mine = { version: '0.5.3', revision: 'abc1234' }
+    const same = await run(mine, { system: { version: '0.5.3', revision: 'abc1234', newer: false, latest: null } })
+    expect(same.value.differs).toBe(false)
+    expect(same.lines.join('\n')).not.toContain('不是同一个版本')
+    // A different number, or the same number built from another commit (an RC cut from the commit already served).
+    const older = await run(mine, { system: { version: '0.5.2', revision: 'abc1234', newer: true, latest: { version: '0.5.3' } } })
+    expect(older.value.differs).toBe(true)
+    expect(older.lines.join('\n')).toContain('不是同一个版本')
+    expect(older.lines.join('\n')).toContain('boardlab update')
+    const rebuilt = await run(mine, { system: { version: '0.5.3', revision: 'def5678', newer: false, latest: null } })
+    expect(rebuilt.value.differs).toBe(true)
+  })
+
+  it('does not call a boardd that cannot say its version (an older one without the system module) a mismatch', async () => {
+    const { value, lines } = await run({ version: '0.5.3', revision: 'abc1234' }, { system: undefined })
+    expect(value.differs).toBe(false)
+    expect(value.error).toBeTruthy()
+    expect(lines.join('\n')).toContain('连不上')
+    expect(lines.join('\n')).not.toContain('不是同一个版本')
+  })
+
+  it('still names a different API version, which is what makes two releases unable to work together', async () => {
+    const { lines } = await run({ version: '0.5.3', revision: 'abc1234' }, { system: { version: '0.5.3', revision: 'abc1234' }, api: { version: '0.5.3', revision: 'abc1234', api: API_VERSION + 1 } })
+    expect(lines.join('\n')).toContain(`这个 CLI 用 API ${API_VERSION}`)
+  })
+})
