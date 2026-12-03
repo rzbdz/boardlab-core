@@ -936,6 +936,32 @@ describe('remote labs', () => {
     // The ask, then its end: one message and one null (the lab's ask is on the lab, not on a board).
     expect(lines).toEqual(['put the board into download mode', 'null'])
     expect(svc.relay.attention('lab:lab1')).toBeNull()
+    expect(svc.state('user:alice').attention).toEqual([])
+  })
+
+  it('carries what waits for a person to the page, and answers a lab\'s ask without a board to confirm it on', async () => {
+    // A page draws the banner and its button from `state.attention`, whoever asked: a board's panel button or a lab's
+    // search. A lab has no board for `confirm` to reach, so answering one says it is over and nothing else.
+    class AskingLab extends FakeLab {
+      release: (() => void) | null = null
+      async run(_config: LabConfig, _method: string, _values: Record<string, string>, _context: unknown, progress: Progress) {
+        progress.notice?.({ message: 'press RESET on the free board', request: 'req-9' })
+        await new Promise<void>(done => { this.release = done })
+        return { message: 'done', found: [] }
+      }
+      discovery = { methods: async () => [{ id: 'one', title: '一个方法', about: '', fields: [] }], run: this.run.bind(this), register: async () => {} }
+    }
+    const lab = new AskingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const running = svc.backends.discover('user:alice', 'lab1', true, { method: 'one' })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(svc.state('user:alice').attention).toEqual([{ target: 'lab:lab1', message: 'press RESET on the free board', request: 'req-9' }])
+    expect(await svc.relay.confirm('lab:lab1', 'user:alice', '按了', 'req-9')).toBe('已确认')
+    expect(svc.state('user:alice').attention).toEqual([])
+    await expect(svc.relay.confirm('lab:lab1', 'user:alice')).rejects.toThrow(/没有在等人操作/)
+    lab.release?.()
+    await running
   })
 
   it('lets a lab with its own registry find new boards while others are held, and forget a board only while nobody holds it', async () => {

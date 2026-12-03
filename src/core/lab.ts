@@ -195,6 +195,7 @@ export class BoardLab {
     const state: State = {
       boards: this.boards.list(), labs: this.backends.labSettings(), firmware: this.download.firmware(),
       proposals: this.proposals.pending(), modules: this.modules(), plugins: this.plugins(), you, now: this.kernel.iso(), yields: this.locks.yieldsList(you),
+      attention: this.relay.waiting(),
       restored: restoreRecord(this.kernel.db), markets: this.markets.list(),
     }
     for (const part of this.stateParts) Object.assign(state, part(you))

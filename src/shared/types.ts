@@ -313,6 +313,9 @@ export interface DatabaseRestore {
 }
 
 /** The whole picture. Modules add their own fields through the generic state-extension hook. */
+/** One thing waiting for a person: a board (`<name>`) or a lab (`lab:<id>`), what to do, and the backend's id for it. */
+export interface Attention { target: string, message: string, request: string | null }
+
 export interface State {
   boards: Board[]
   labs: LabSettings[]
@@ -328,6 +331,11 @@ export interface State {
   now: string
   /** Agents waiting for a person to let go of a board they are using. */
   yields: YieldRequest[]
+  /**
+   * What waits for a person right now, as its backend reported it: a board whose reset button must be pressed, or a
+   * lab whose search asks one to act. A page shows these and answers them (`api/confirm`), reading no backend's words.
+   */
+  attention?: Attention[]
   /** A restore of boardd's database nobody has acknowledged yet (`POST /api/database/acknowledge`), or null. */
   restored?: DatabaseRestore | null
   /** The image markets set up (see `Market`). */

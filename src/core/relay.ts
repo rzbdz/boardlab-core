@@ -16,6 +16,15 @@ export class Relay {
 
   attention(board: string): string | null { return this.asked.get(board)?.message ?? null }
 
+  /**
+   * Every target waiting for a person right now, boards and labs alike (a lab's discovery may ask a person too), with
+   * the backend's id for each ask. The page state carries it, so a page shows what a person must do without reading
+   * any backend's words, and a run that reports its ask through `Progress` needs nothing else.
+   */
+  waiting(): Array<{ target: string, message: string, request: string | null }> {
+    return [...this.asked].map(([target, ask]) => ({ target, message: ask.message, request: ask.request }))
+  }
+
   /** The backend's id for the ask waiting on a board (null when the backend does not name its asks). */
   request(board: string): string | null { return this.asked.get(board)?.request ?? null }
 
@@ -113,6 +122,14 @@ export class Relay {
    * names the ask for a backend that ids them: the same request answered again says so instead of failing.
    */
   async confirm(board: string, actor: string, note = '', request: string | null = null): Promise<string> {
+    // A lab's own asks (`lab:<id>`) are not a board's reset: what a lab asked a person for has no confirmation to
+    // give the backend, so answering it says it is over and that is all.
+    if (board.startsWith('lab:')) {
+      if (!this.asked.has(board)) throw new BoardError('invalid', `${board} 没有在等人操作`)
+      this.attend(board, null)
+      this.lab.kernel.record(actor, null, 'confirm', note || null, true, '已确认')
+      return '已确认'
+    }
     const route = this.lab.backends.route(board)
     const confirm = route.backend.relay.confirm
     if (!confirm) throw new BoardError('invalid', `${board} 没有在等人操作的复位`)
