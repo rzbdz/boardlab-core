@@ -561,12 +561,13 @@ describe('remote labs', () => {
     const events: Array<{ type: string, board?: string, sessions?: string[] }> = []
     svc.events.on('event', (event: { type: string }) => events.push(event as never))
     const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
-    expect(await call(svc, '/api/unlock', 'claude:alice', { board: 'lab1-sub0-0', token: alice.token })).toEqual({})
+    // The answer carries them too: a hub forwarding this release to its own boardd answers its page from it.
+    expect(await call(svc, '/api/unlock', 'claude:alice', { board: 'lab1-sub0-0', token: alice.token })).toEqual({ sessions: ['console', 'debug'] })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(events.filter(event => event.type === 'sessions-stopped')).toEqual([{ type: 'sessions-stopped', board: 'lab1-sub0-0', sessions: ['console', 'debug'] }])
     // Said once: a backend that answers nothing on a later give raises nothing.
     const bob = await svc.locks.lock('lab1-sub0-1', 'claude:bob', '调试')
-    await expect(svc.locks.release('lab1-sub0-1', { holder: 'claude:bob', token: bob.token })).resolves.toEqual([])
+    await expect(svc.locks.release('lab1-sub0-1', { holder: 'claude:bob', token: bob.token })).resolves.toEqual({ errors: [], sessions: [] })
     expect(events.filter(event => event.type === 'sessions-stopped')).toHaveLength(1)
   })
 
@@ -719,6 +720,36 @@ describe('remote labs', () => {
     expect(lines.join('\n')).toContain('已释放 lab1-sub0-0')
     expect(lines.join('\n')).toContain('实验室的租约没能还回去（host unreachable）')
     expect(svc.locks.held('lab1-sub0-0')).toBeNull()
+  })
+
+  it('has `boardlab unlock` say what the lab stopped with the lease, as a page hears it', async () => {
+    // The host's `dut release` ends the board's console and debug server with the lease and names them. A person at a
+    // terminal hears the same thing the page's toast says, rather than finding their console gone with no word.
+    class ReapingLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        const token = this.leases.get(device)?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        if (this.leases.get(device)?.token !== token) return
+        this.leases.delete(device)
+        return { sessions: ['console', 'debug'] }
+      }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
+    }
+    const { svc } = labService(new ReapingLab())
+    await enable(svc)
+    await svc.locks.lock('lab1-sub0-0', 'user:alice', '调试')
+    const running = await serve(svc, { port: 47000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    const lines: string[] = []
+    const log = console.log
+    console.log = (line: string) => lines.push(line)
+    try { await main(['unlock', 'lab1-sub0-0', '--state-dir', dir, '--as', 'user:alice']) } finally { console.log = log; await running.close() }
+    expect(lines.join('\n')).toContain('已释放 lab1-sub0-0')
+    expect(lines.join('\n')).toContain('实验室的租约还回去时结束了：console、debug')
   })
 
   it('hands a lab that boots by itself the whole file sequence in one call', async () => {

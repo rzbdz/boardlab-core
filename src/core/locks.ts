@@ -131,25 +131,21 @@ export class Locks {
   onEnd(listener: (target: string) => void) { this.endings.push(listener) }
 
   /**
-   * A backend's lease give ended these sessions (a console, a debug server): kept for the board until its end is
-   * reported, then announced as `sessions-stopped` so a person hears what letting go of the board stopped.
+   * A backend's lease give ended these sessions (a console, a debug server): kept for the board and announced once the
+   * lease's end is reported, as `sessions-stopped`, so a person hears what letting go of the board stopped. A give that
+   * no lock's end follows (the board left the list) keeps them until one does — one place says it, the page.
+   * A give a release's settle makes happens after the lock ended: `release` announces it itself, and the answer names
+   * the sessions too, for a caller that must tell someone itself (the CLI, a hub forwarding to another boardd).
    */
   stoppedSessions(target: string, sessions: string[]) {
     if (!sessions.length) return
     this.stopped.set(target, [...this.stopped.get(target) ?? [], ...sessions])
-    this.announceStopped(target)
   }
 
-  /** The sessions a give stopped on the target, taken once (a caller that reports them itself). */
-  takeStopped(target: string): string[] {
+  /** Announce what a give stopped on the target and forget it (its lock has ended); nothing to announce is not an event. */
+  private announceStopped(target: string) {
     const sessions = this.stopped.get(target) ?? []
     this.stopped.delete(target)
-    return sessions
-  }
-
-  /** Announce what a give stopped on the target and forget it: one event, whoever reports it (a page shows it). */
-  private announceStopped(target: string) {
-    const sessions = this.takeStopped(target)
     if (sessions.length) this.k.emit({ type: 'sessions-stopped', board: target, sessions })
   }
 
@@ -356,9 +352,22 @@ export class Locks {
    * The same, waiting for the backend's lease to follow: what the lab could not do is the answer, so a caller can tell
    * the person (a CLI says "released" only when the lab's lease really went back). A missing board is still reported.
    */
-  async release(target: string, caller: Caller): Promise<string[]> {
-    this.unlock(target, caller)
-    return this.settle(target)
+  async release(target: string, caller: Caller): Promise<{ errors: string[], sessions: string[] }> {
+    // What the backend stops with the lease is announced as an event; collected here too, so a caller that must tell
+    // someone itself (a CLI, a hub forwarding to another boardd) can.
+    const sessions: string[] = []
+    const heard = (event: { type?: string, board?: string, sessions?: string[] }) => {
+      if (event.type === 'sessions-stopped' && event.board === target) sessions.push(...event.sessions ?? [])
+    }
+    this.k.events.on('event', heard)
+    try {
+      this.unlock(target, caller)
+      const errors = await this.settle(target)
+      // What this release's own give stopped; announced to the page too (the lock's end announced what it knew, and
+      // found nothing — a give happens here, in the settle).
+      this.announceStopped(target)
+      return { errors, sessions }
+    } finally { this.k.events.off('event', heard) }
   }
 
   /** People may take a lock from its holder with a recorded reason; the queue keeps its order. */
@@ -427,7 +436,8 @@ export class Locks {
     const row = this.k.db.prepare('SELECT board FROM leases WHERE id=?').get(lease.id)
     if (row) queueMicrotask(() => {
       this.endings.forEach(listener => listener(String(row.board)))
-      // Sessions a backend's lease ended while it went back: what the person hears when they let go of the board.
+      // Sessions a backend's lease ended while it went back (see `stoppedSessions`): what the person hears when they
+      // let go of the board. Announced whatever path ended the lock.
       this.announceStopped(String(row.board))
     })
   }

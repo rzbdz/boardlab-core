@@ -91,13 +91,17 @@ const commands: Command[] = [
     name: 'unlock', usage: [],
     async run({ client, out, target, token, keepToken }) {
       const { board } = target()
-      const { leaseErrors = [] } = await client.unlock(board, token())
+      const { leaseErrors = [], sessions = [] } = await client.unlock(board, token())
       keepToken(board, null)
       // The lock is gone. The lab's own lease follows it in the background, which is fine for a browser that shows
       // `leaseError`; a CLI-only person would otherwise never hear it, so what could not be given back is said now.
-      out({ ok: true, leaseErrors }, () => console.log(leaseErrors.length
-        ? `已释放 ${board}，但实验室的租约没能还回去（${leaseErrors.join('；')}）：boardd 会在下一次同步再试`
-        : `已释放 ${board}`))
+      // What the lab stopped with the lease is said too: the sessions ended with it, not by anything this person did.
+      out({ ok: true, leaseErrors, sessions }, () => {
+        console.log(leaseErrors.length
+          ? `已释放 ${board}，但实验室的租约没能还回去（${leaseErrors.join('；')}）：boardd 会在下一次同步再试`
+          : `已释放 ${board}`)
+        if (sessions.length) console.log(`实验室的租约还回去时结束了：${sessions.join('、')}`)
+      })
     },
   },
   {

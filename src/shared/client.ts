@@ -437,7 +437,7 @@ export class BoardsClient {
    * Let go of a board's lock. The answer names what a backend's lease could not give back (`leaseErrors`), so a caller
    * can report it; what the backend stopped with the lease goes out as a `sessions-stopped` event.
    */
-  unlock(board: string, token?: string | null) { return this.call<{ leaseErrors?: string[] }>('POST', '/api/unlock', { board, token }) }
+  unlock(board: string, token?: string | null) { return this.call<{ leaseErrors?: string[], sessions?: string[] }>('POST', '/api/unlock', { board, token }) }
   steal(board: string, reason: string) { return this.call<LockResult>('POST', '/api/steal', { board, reason }) }
   /** A person takes a board someone else holds, for one operation: it goes back to nobody once that ends. */
   /** Step in on a board for one operation beside whoever holds it: the lock stays theirs, and this ends with the one operation (the token it gives is what acts on the board). */
