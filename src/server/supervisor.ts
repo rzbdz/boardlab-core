@@ -49,6 +49,15 @@ export interface Handed { type: 'conn', kind: 'http' | 'unix', id: number }
 export interface Took { type: 'took', id: number }
 /** What a worker reports every half minute, and the requests it began (method and path) since its last report. */
 export interface Stats { type: 'stats', rss: number, heapUsed: number, heapTotal: number, connections: number, busy: number }
+/**
+ * A worker asking the supervisor to have the worker that still runs `target` cancel it (one an upgrade left beside
+ * this one): the first worker of the boardd this daemon started — older than protocol 2 — names its pid.
+ */
+export interface CancelElsewhere { type: 'cancel-elsewhere', target: string, holder: string, pid: number }
+/** The answer to `CancelElsewhere`: whether a worker took the request (`done`, false when none was running it). */
+export interface CancelElsewhereDone { type: 'cancel-elsewhere-done', target: string, done: boolean }
+/** The supervisor telling a worker to cancel `target` (its own run), or that it has none. */
+export interface CancelAt { type: 'cancel-at', target: string, by: string }
 export interface Requests { type: 'requests', lines: string[] }
 /**
  * A worker asking for a new one of the same release: what it did changed what a boardd loads (a module was installed
@@ -197,6 +206,8 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
     for (const item of mine?.values() ?? []) if (!item.socket.destroyed) queue.push(item)
     if (current) flush()
   }
+  /** The worker that still runs the run another one asks to cancel: it names the pid, and may be of any generation. */
+  const workerByPid = (pid: number) => Object.values(cluster.workers ?? {}).find(worker => !!worker && !worker.isDead() && worker.process.pid === pid)
   const flush = () => {
     const now = Date.now()
     for (const item of queue.splice(0)) {
@@ -240,7 +251,13 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
     worker.on('message', message => {
       const type = (message as { type?: string } | undefined)?.type
       if (type === 'took') taken(worker, (message as Took).id)
-      else if (type === 'stats') record.stats = message as Stats
+      else if (type === 'cancel-elsewhere') {
+        // The worker still running `target` is asked to stop it; its answer says whether it was.
+        const asked = message as CancelElsewhere
+        const running = workerByPid(asked.pid)
+        if (running && running !== worker) running.send({ type: 'cancel-at', target: asked.target, by: asked.holder } satisfies CancelAt)
+        worker.send({ type: 'cancel-elsewhere-done', target: asked.target, done: !!running && running !== worker } satisfies CancelElsewhereDone)
+      } else if (type === 'stats') record.stats = message as Stats
       else if (type === 'requests') record.requests = [...record.requests, ...(message as Requests).lines].slice(-8)
       else if (type === 'reload' && worker === current && !updating && !stopping) {
         // Same release, same CLI: a worker started now loads what the configuration says now.

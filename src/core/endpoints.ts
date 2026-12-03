@@ -54,6 +54,15 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     if (!lab_ && lab.locks.held(name)) lab.locks.authorize(name, who(holder, body))
     const own = lab.kernel.busy.has(name)
     const other = own ? null : lab.kernel.occupied(name)
+    // A run another worker still does (one an upgrade left going) is cancelled by the worker running it, through the
+    // supervisor: only that process can stop what it started, and it then follows it to its end.
+    const running = other && !own && !lab_ ? lab.kernel.elsewhere(name) : null
+    // A board it holds a lock on is its holder's to cancel: another holder's ask never reaches into that process, which
+    // may judge for itself. A run with no lock (a flash) is anyone's, as it was on the worker running it.
+    const locked = !!running && (running.by === holder || !lab.locks.held(name))
+    if (running && locked && lab.cancelElsewhere && await lab.cancelElsewhere(running.id, holder, running.pid)) {
+      return { message: `让 ${name} 的${other!.label.replace(/中$/, '')}停下：交给还在做它的那个 boardd 进程了`, cancelled: true }
+    }
     // A run a worker being replaced still runs is stopped through its backend when it can be: that worker sees it end.
     const forward = !!other && other.cancellable && !lab_ && !!lab.backends.route(name).backend.cancel
     if (own || (other && !forward)) {

@@ -8,7 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { BoardEvent, Busy } from '../shared/types.ts'
 import { BoardError, BusyError, CancelledError } from './errors.ts'
 import { addColumn } from './db.ts'
-import { alive, BEAT_MS, requestedRun, RunStore } from './runs.ts'
+import { alive, BEAT_MS, requestedRun, RunStore, type RunRow } from './runs.ts'
 
 /** What a run is told about itself: its id, and how to report the backend's own handle on it (`Backend.follow`). */
 export interface RunContext { id: string, handle(handle: string): void }
@@ -65,6 +65,11 @@ export class Kernel {
     if (own) return own
     const row = this.runs.elsewhere(this.boot, this.alive).get(target)
     return row ? { id: row.id, kind: row.kind, label: row.label, by: row.by, since: row.since, line: row.line, cancellable: row.cancellable } : null
+  }
+
+  /** The record of a run another live boardd does to `target`, with what boardd needs to reach it (never public). */
+  elsewhere(target: string): RunRow | null {
+    return this.runs.elsewhere(this.boot, this.alive).get(target) ?? null
   }
 
   /** Every target someone's run keeps busy, this boardd's and other live ones' (`occupied`). */

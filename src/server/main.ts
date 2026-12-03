@@ -61,6 +61,8 @@ export interface Boardd {
   close(): Promise<void>
   /** Asks for a process that loads what the configuration says now; the CLI wires it under a supervisor. */
   reload?: (why: string) => void
+  /** Tells the worker that still runs `run` (pid `pid`) to cancel it; the CLI wires it under a supervisor. */
+  cancelElsewhere?: (run: string, by: string, pid: number) => Promise<boolean>
 }
 
 export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
@@ -163,5 +165,7 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
   }
   // Modules (the market's page) ask through the lab for a boardd that loads what its configuration says now.
   lab.reloader = why => handle.reload?.(why)
+  // A run another worker still does (one an upgrade left) is cancelled by that worker, through the supervisor.
+  lab.cancelElsewhere = (run, by, pid) => handle.cancelElsewhere?.(run, by, pid) ?? Promise.resolve(false)
   return handle
 }

@@ -4,7 +4,7 @@
  */
 import cluster from 'node:cluster'
 import type { Socket } from 'node:net'
-import type { Handed, Reload, Requests, Stats, Took } from './supervisor.ts'
+import type { CancelAt, CancelElsewhere, CancelElsewhereDone, Handed, Reload, Requests, Stats, Took } from './supervisor.ts'
 
 export interface Supervised {
   lab: { stop(): void, kernel: { busy: Map<string, unknown> } }
@@ -28,7 +28,9 @@ export interface WorkerOptions {
   /** How often it reports its memory and connections (default 30 s). */
   statsMs?: number
   /** Where the supervisor's messages come from and go to (the process, by default). */
-  channel?: Pick<NodeJS.Process, 'on' | 'send' | 'exit'>
+  channel?: Pick<NodeJS.Process, 'on' | 'off' | 'send' | 'exit'>
+  /** Cancel `target`'s run in this process: what the supervisor asks for a run another worker cannot stop itself. */
+  cancel?: (target: string, by: string) => void
 }
 
 /** A drained worker exits once nothing is left, but never while serving, before this cap. */
@@ -81,6 +83,11 @@ export function superviseWorker(boardd: Supervised, options: WorkerOptions) {
       boardd.accept((message as Handed).kind, socket as Socket)
       send({ type: 'took', id: (message as Handed).id } satisfies Took)
     } else if (type === 'drain') drain()
+    else if (type === 'cancel-at') {
+      // Another worker (one an upgrade started) has a run of this one to stop: this process is the only one that can.
+      const asked = message as CancelAt
+      try { options.cancel?.(asked.target, asked.by) } catch { /* nothing runs there any more: it ended on its own */ }
+    }
   })
   // The supervisor gone: nothing hands this worker connections any more, so it ends like a drained one.
   channel.on('disconnect', drain)
@@ -88,5 +95,18 @@ export function superviseWorker(boardd: Supervised, options: WorkerOptions) {
   send({ type: 'ready', version: options.version, revision: options.revision, handed: true, ...(missing.length ? { execArgv: missing } : {}) })
   /** Ask the supervisor for a worker started now (a module was installed or taken out): it serves, and this one drains. */
   const reload = (why: string) => send({ type: 'reload', why } satisfies Reload)
-  return { drain, reload, report, stop: () => { for (const timer of timers) clearInterval(timer) } }
+  /** The supervisor telling a worker to cancel a run of another one: asked of the process running it; false when none. */
+  const cancelElsewhere = (target: string, holder: string, pid: number): Promise<boolean> => new Promise(resolve => {
+    const done = (message: unknown) => {
+      const answer = message as CancelElsewhereDone | undefined
+      if (answer?.type !== 'cancel-elsewhere-done' || answer.target !== target) return
+      channel.off('message', done)
+      resolve(answer.done)
+    }
+    channel.on('message', done)
+    send({ type: 'cancel-elsewhere', target, holder, pid } satisfies CancelElsewhere)
+    // A supervisor from before this protocol does not answer, and the caller falls back to what it did before.
+    setTimeout(() => { channel.off('message', done); resolve(false) }, 2_000).unref?.()
+  })
+  return { drain, reload, report, cancelElsewhere, stop: () => { for (const timer of timers) clearInterval(timer) } }
 }

@@ -82,6 +82,11 @@ export class BoardLab {
    * says, and a module that needs one has to say so rather than pretend.
    */
   reloader?: (why: string) => void
+  /**
+   * Set by boardd when it runs under a supervisor: relay a cancel for `target` to the worker still running it (one an
+   * upgrade left beside this one), and say whether one took it. Undefined on a boardd on its own.
+   */
+  cancelElsewhere?: (run: string, by: string, pid: number) => Promise<boolean>
   private readonly stateParts: Array<(you: string) => Record<string, unknown>> = []
   private readonly historyParts: Array<(limit: number) => Record<string, unknown>> = []
   private readonly services: Service[] = []
@@ -231,6 +236,21 @@ export class BoardLab {
   stop() {
     for (const stop of this.stops.reverse()) stop()
     this.stops = []
+  }
+
+  /**
+   * Cancel what this process still runs on `target`, as another worker asked the supervisor to (`Boardd.cancel`): a
+   * run of its own, or one a module keeps outside them (`kernel.cancel` / `cancelElsewhere`). Throws when nothing runs
+   * there any more — it ended while the ask travelled — which the asker need not hear about.
+   */
+  cancel(target: string, by: string) {
+    const asked = this.kernel.busy.has(target) ? this.kernel.cancel(target, by) : null
+    const said = asked ? null : this.kernel.cancelElsewhere(target, by)
+    if (!asked && !said) throw new BoardError('conflict', `${target} 没有在做什么，不用取消`)
+    if (asked) void asked.answered.then(
+      () => this.kernel.record(by, target.startsWith('lab:') ? null : target, 'cancel', null, true, null),
+      error => this.kernel.record(by, target.startsWith('lab:') ? null : target, 'cancel', null, false, (error as Error).message),
+    )
   }
 }
 

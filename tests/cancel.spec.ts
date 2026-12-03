@@ -248,6 +248,38 @@ describe('cancelling an operation', () => {
     expect(leases.at(-1)).toBe('give L1')
   })
 
+  it('hands a cancel for a run another worker still does to that worker, and stops it there', async () => {
+    // Two boardd workers share one database: the old one (an upgrade left it draining) still runs a boot on b1. The
+    // new one cannot stop a run of another process itself: it asks the supervisor, which asks the process running it.
+    const old = new Waiting()
+    const before = lab(old)
+    const { token } = await before.locks.lock('b1', 'claude:s1', '启动')
+    old.download.backendFiles = true
+    const booting = call(before, '/api/boot', 'claude:s1', { board: 'b1', token, files: ['https://images.test/Image.itb'] }).then(out => out, error => error)
+    await tick()
+    expect(before.boards.get('b1').busy).toMatchObject({ kind: 'boot', cancellable: true })
+    // The new worker, started beside it, with the supervisor wired in: a cancel for b1 goes to the old worker.
+    const after = new BoardLab({
+      db: openDatabase(join(dir, 'lab.sqlite')), sleep: async () => {}, alive: () => true,
+      modules: [{ id: 'test-here', title: '测试', setup: core => core.backends.register('local', new Waiting(), { configurable: false, isDefault: true }) }],
+    })
+    const asked: Array<{ run: string, by: string, pid: number }> = []
+    let take: (() => void) | null = null
+    after.cancelElsewhere = async (run, by, pid) => { asked.push({ run, by, pid }); await new Promise<void>(resolve => { take = resolve }); return true }
+    // The board record and the run are the shared database's; a lock is the other worker's, and a cancel for a board
+    // another holds is checked here (the holder and token it was given with are the same on both).
+    before.boards.get('b1')
+    expect(after.boards.get('b1').busy).toMatchObject({ id: before.boards.get('b1').busy!.id, kind: 'boot' })
+    const answering = call(after, '/api/cancel', 'claude:s1', { target: 'b1', token })
+    await tick()
+    expect(asked).toEqual([{ run: before.boards.get('b1').busy!.id, by: 'claude:s1', pid: process.pid }])
+    // The process running it stops it, as the worker told by the supervisor does, and the new one answers.
+    before.cancel('b1', 'claude:s1')
+    take!()
+    await expect(answering).resolves.toMatchObject({ cancelled: true, message: expect.stringContaining('还在做它') })
+    expect(await booting).toBeInstanceOf(CancelledError)
+  })
+
   it('cancels a run on a lab by `lab:<id>`', async () => {
     const svc = lab(new Waiting())
     let seen: AbortSignal | null = null

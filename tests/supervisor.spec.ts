@@ -110,6 +110,19 @@ describe('a supervised worker', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('cancels the run the supervisor names in this worker, and nothing else', async () => {
+    const { handlers, boardd, channel } = fake()
+    const asked: Array<{ target: string, by: string }> = []
+    superviseWorker(boardd as never, { version: '1', revision: 'r', requests: [], wanted: [], channel: channel as never, cancel: (target, by) => { asked.push({ target, by }) } })
+    // The supervisor telling this worker to stop a run another worker could not: its own process runs it.
+    handlers.get('message')!({ type: 'cancel-at', target: 'b1', by: 'claude:s1' })
+    expect(asked).toEqual([{ target: 'b1', by: 'claude:s1' }])
+    // Nothing runs there any more (it ended while the ask travelled): a worker that throws is not broken by it.
+    const other = fake()
+    superviseWorker(other.boardd as never, { version: '1', revision: 'r', requests: [], wanted: [], channel: other.channel as never, cancel: () => { throw new Error('nothing runs there') } })
+    expect(() => other.handlers.get('message')!({ type: 'cancel-at', target: 'b1', by: 'claude:s1' })).not.toThrow()
+  })
+
   it('asks the supervisor for a worker started now when what it loads changed, and says why', () => {
     const { sent, handlers, boardd, channel } = fake()
     const worker = superviseWorker(boardd as never, { version: '1', revision: 'r', requests: [], wanted: [], channel: channel as never })
