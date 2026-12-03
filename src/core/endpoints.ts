@@ -8,11 +8,10 @@ import type { RunContext } from './kernel.ts'
 import type { BoardLab } from './lab.ts'
 import { stripAnsi } from './text.ts'
 
-/** The newest of `lines` that fit in `bytes` (at least the last one), for a console's opening history. */
-export function recent(lines: string[], bytes: number): string[] {
-  let used = 0, at = lines.length
-  while (at > 0 && used + lines[at - 1]!.length + 1 <= bytes) { used += lines[at - 1]!.length + 1; at-- }
-  return lines.slice(at)
+/** A console's resume point as a viewer sends it back: `since=<epoch>:<offset>`. Anything else is no place at all. */
+export function consolePlace(value: string | null): { epoch: string, at: number } | null {
+  const match = value ? /^([0-9a-z]{1,16}):(\d{1,12})$/.exec(value) : null
+  return match ? { epoch: match[1]!, at: Number(match[2]!) } : null
 }
 
 /** A package as a request names it: `image: {market, path}`, `url` or `sha256`, with `flasher` and `refresh`. */
@@ -146,8 +145,9 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
 
     // ---------- consoles ----------
     {
-      method: 'GET', path: '/api/console', about: '看串口：先给最近的输出，再实时推送（raw=1 保留转义序列）；打不开时，事件流的请求收到 closed 和原因', handle: async ({ query, headers }) => {
+      method: 'GET', path: '/api/console', about: '看串口：先给最近的输出（since=<epoch>:<offset> 上次看到的连接从这里接着给，只补断开期间的那一段），再实时推送（raw=1 保留转义序列）；打不开时，事件流的请求收到 closed 和原因', handle: async ({ query, headers }) => {
         const name = named(query.get('board'))
+        const place = consolePlace(query.get('since'))
         let session: Awaited<ReturnType<typeof lab.consoles.open>>
         try { session = await lab.consoles.open(name, query.get('die') ?? undefined) }
         catch (error) {
@@ -157,10 +157,15 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         }
         const clean = query.get('raw') === '1' ? (text: string) => text : stripAnsi
         return new EventStream((emit, end, signal) => {
-          // Which boardd process serves it: a viewer that reconnects to another one knows boardd restarted.
-          emit('hello', { boot: lab.kernel.boot })
-          // A long boot log (the last ~8 MB of it) is there when the console opens, not just the last few hundred lines.
-          emit('history', recent(session.history, 8 * 1024 * 1024).map(clean))
+          // Which boardd process serves it: a viewer that reconnects to another one knows boardd restarted. The hello
+          // carries how the backend stamps a line, so the page draws a time without knowing whose console it is.
+          emit('hello', { boot: lab.kernel.boot, stamp: session.hello.stamp ?? null })
+          // A connection with no place of its own gets the newest output (the last ~8 MB of a long boot log), and
+          // is told where that leaves it. One resuming from a place gets exactly what came after it — nothing when
+          // nothing did — and is told how much could not be filled in when the console printed more than it keeps.
+          const { lines, place: there, lost } = session.from(place)
+          emit('history', lines.map(clean))
+          emit('place', { epoch: there.epoch, at: there.at, lost })
           const decoder = new TextDecoder()
           session.onOutput(data => emit('output', clean(decoder.decode(data, { stream: true }))))
           session.onClose(reason => { emit('closed', reason); end() })

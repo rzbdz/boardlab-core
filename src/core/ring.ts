@@ -41,3 +41,45 @@ export class LineRing {
     return out
   }
 }
+
+/**
+ * The last `capacity` bytes of a console's output, numbered from the first byte ever pushed: a page that reconnects
+ * says how far it read and is handed exactly the bytes after that, so a line printed twice, or one already scrolled
+ * out, cannot make it repeat or miss output. Text is kept as it arrived (a chunk may split a character): only the cut
+ * at the start is a boundary the caller asked for, and a cut inside a character is never made by `slice` on its own.
+ */
+export class ByteRing {
+  private readonly parts: Buffer[] = []
+  private held = 0
+  /** How many bytes were pushed in all: the next byte's position. */
+  private pushed = 0
+
+  constructor(readonly capacity: number, text = '') {
+    if (text) this.push(Buffer.from(text, 'utf8'))
+  }
+
+  push(data: Buffer | string): void {
+    const part = typeof data === 'string' ? Buffer.from(data, 'utf8') : data
+    if (!part.length) return
+    this.parts.push(part)
+    this.held += part.length
+    this.pushed += part.length
+    while (this.held > this.capacity && this.parts.length > 1) { const dropped = this.parts.shift()!; this.held -= dropped.length }
+    if (this.held > this.capacity) { const only = this.parts[0]!; this.parts[0] = only.subarray(only.length - this.capacity); this.held = this.capacity }
+  }
+
+  /** The number of the oldest byte it holds. */
+  get base(): number { return this.pushed - this.held }
+  /** How many bytes it holds now. */
+  get length(): number { return this.held }
+  /** How many bytes were pushed in all. */
+  get end(): number { return this.pushed }
+
+  /** The bytes from `from` to `to` (not included), as far as it holds them. */
+  slice(from = this.base, to = this.pushed): Buffer {
+    const lo = Math.max(from, this.base), hi = Math.min(to, this.pushed)
+    if (lo >= hi) return Buffer.alloc(0)
+    const all = Buffer.concat(this.parts)
+    return all.subarray(lo - this.base, hi - this.base)
+  }
+}

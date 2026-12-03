@@ -1,7 +1,7 @@
 /** A console's buffer read as a log: numbered lines kept in a ring, windows by number or position, and searches. */
 import { describe, expect, it } from 'vitest'
 import { inRange, readLog } from '../src/core/consoles.ts'
-import { LineRing } from '../src/core/ring.ts'
+import { ByteRing, LineRing } from '../src/core/ring.ts'
 
 describe('the line ring', () => {
   it('keeps the last lines, numbered from the first ever pushed', () => {
@@ -11,6 +11,36 @@ describe('the line ring', () => {
     expect([ring.base, ring.length, ring.slice()]).toEqual([2, 3, ['c', 'd', 'e']])
     expect([ring.get(1), ring.get(2), ring.get(4), ring.get(5)]).toEqual([undefined, 'c', 'e', undefined])
     expect(ring.slice(3, 9)).toEqual(['d', 'e'])
+  })
+})
+
+describe('the byte ring', () => {
+  it('keeps the last bytes, numbered from the first ever pushed, and cuts exactly where asked', () => {
+    const ring = new ByteRing(16, 'hello\n')
+    expect([ring.base, ring.length, ring.end]).toEqual([0, 6, 6])
+    ring.push('wire\n')
+    expect(ring.slice().toString()).toBe('hello\nwire\n')
+    expect(ring.slice(6, 11).toString()).toBe('wire\n')
+    // A string and a buffer are counted alike (UTF-8), which is how a page counts what it was given.
+    const utf8 = new ByteRing(100, '板子启动\n')
+    expect([utf8.end, utf8.slice().toString('utf8')]).toEqual([Buffer.byteLength('板子启动\n', 'utf8'), '板子启动\n'])
+  })
+
+  it("drops the oldest bytes first, and a number stays a byte's own", () => {
+    const ring = new ByteRing(10, 'hello\n')
+    ring.push('wire\n')
+    ring.push('more\n')
+    expect([ring.base, ring.length, ring.end]).toEqual([6, 10, 16])
+    expect(ring.slice().toString()).toBe('wire\nmore\n')
+    // Asking for what was dropped gives nothing, not a guess: the caller says how much it could not fill in.
+    expect(ring.slice(0, 4)).toEqual(Buffer.alloc(0))
+    expect(ring.slice(4, 16).toString()).toBe(ring.slice().toString())
+  })
+
+  it('never holds more than its capacity, even for one push bigger than it', () => {
+    const ring = new ByteRing(4)
+    ring.push('0123456789')
+    expect([ring.base, ring.length, ring.end, ring.slice().toString()]).toEqual([6, 4, 10, '6789'])
   })
 })
 

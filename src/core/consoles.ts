@@ -5,12 +5,12 @@
  */
 import type { SendResult } from '../shared/types.ts'
 import type { LogQuery, LogRange } from './backend.ts'
-import type { ConsoleSession } from './console.ts'
+import type { ConsolePlace, ConsoleSession, ConsoleView } from './console.ts'
 import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
 import { BOOT_MARKS, badMark, bootMarks, findBootLines, type BootMark } from './boot-marks.ts'
-import { LineRing } from './ring.ts'
+import { ByteRing, LineRing } from './ring.ts'
 import { isHuman, stripAnsi } from './text.ts'
 
 export interface ConsoleTiming {
@@ -20,6 +20,8 @@ export interface ConsoleTiming {
   typingIdleMs: number
   /** How much recent output a watched console keeps for viewers who arrive later. */
   watchLines: number
+  /** How many of its bytes it keeps, so a page that drops and reconnects is handed exactly what it missed. */
+  watchBytes: number
   /**
    * A console whose backend failed to open (or closed again at once) is not opened again for this long, doubling with
    * each failure up to `openRetryMaxMs`: viewers retrying meanwhile get the last error at once, rather than each retry
@@ -28,7 +30,7 @@ export interface ConsoleTiming {
   openRetryMs: number
   openRetryMaxMs: number
 }
-export const CONSOLE_TIMING: ConsoleTiming = { watchIdleMs: 30_000, typingIdleMs: 60_000, watchLines: 2_000, openRetryMs: 1_000, openRetryMaxMs: 30_000 }
+export const CONSOLE_TIMING: ConsoleTiming = { watchIdleMs: 30_000, typingIdleMs: 60_000, watchLines: 2_000, watchBytes: 8 * 1024 * 1024, openRetryMs: 1_000, openRetryMaxMs: 30_000 }
 /** A backend session that ends sooner than this after it opened counts as a failed open. */
 const SHORT_LIVED_MS = 5_000
 
@@ -38,8 +40,10 @@ interface Failure { error: string, code: BoardError['code'], count: number, unti
 interface Watch {
   key: string
   session: Promise<ConsoleSession>
-  /** Its recent lines, numbered from the first this watch saw, so a number stays a line's own. */
+  /** Its recent lines, numbered from the first this watch saw, so a number stays a line's own (the log reader). */
   lines: LineRing
+  /** The output's bytes, numbered from the first this watch saw: a viewer resumes from how far it read. */
+  bytes: ByteRing
   /** This watch's own name in its lines' positions: a position from a watch gone since names no line here. */
   epoch: string
   partial: string
@@ -84,9 +88,11 @@ export class Consoles {
 
   /**
    * Watch a chip's console. Close the returned session to leave; input never goes through it. A backend that lists its
-   * boards may report a port down a minute late, so opening asks the backend itself.
+   * boards may report a port down a minute late, so opening asks the backend itself. What the watch holds is numbered
+   * in bytes (`place`), so a viewer that drops can say where it read to and be handed exactly what came after —
+   * `lines` and `partial` are the same output as lines, for reading it as a log.
    */
-  async open(board: string, die?: string): Promise<ConsoleSession> {
+  async open(board: string, die?: string): Promise<ConsoleView> {
     const chip = this.lab.boards.chip(board, die)
     const key = `${board}\0${chip.die}`
     let watch = this.watches.get(key)
@@ -98,13 +104,17 @@ export class Consoles {
       if (failure && now < failure.until) throw new BoardError(failure.code, failure.error)
       const route = this.lab.backends.route(board, chip.die)
       const opening = route.backend.serial.open(route.config, route.target, { history: true })
-      const created: Watch = { key, session: opening, lines: new LineRing(this.timing.watchLines), epoch: (++this.epochs).toString(36), partial: '', outputs: new Set(), closes: new Set(), viewers: 0, idle: null, lastSeen: now }
+      const created: Watch = { key, session: opening, lines: new LineRing(this.timing.watchLines), bytes: new ByteRing(this.timing.watchBytes), epoch: (++this.epochs).toString(36), partial: '', outputs: new Set(), closes: new Set(), viewers: 0, idle: null, lastSeen: now }
       watch = created
       this.watches.set(key, created)
       opening.then(session => {
         const opened = this.lab.kernel.now()
         created.lines = new LineRing(this.timing.watchLines, session.history)
+        // The history is the watch's output too, from its first byte: a page resuming from before the watch existed
+        // gets it back, and live output starts on a line of its own after it.
+        if (session.history.length) created.bytes.push(`${session.history.join('\n')}\n`)
         session.onOutput(data => {
+          created.bytes.push(data)
           const text = created.partial + data.toString('utf8')
           const parts = text.split('\n')
           created.partial = parts.pop() ?? ''
@@ -135,9 +145,29 @@ export class Consoles {
     shared.outputs.add(relay)
     shared.closes.add(ended)
     let left = false
-    return {
+    const view: ConsoleView = {
       hello: session.hello,
       history: [...shared.lines.slice(), ...(shared.partial ? [shared.partial] : [])],
+      place: { epoch: shared.epoch, at: shared.bytes.end },
+      /**
+       * What came after `place`: the bytes it left off at to where the watch is now, as lines (a last one still being
+       * written goes as it is), and where they end. A place of another watch (the console reconnected under it) or one
+       * older than the watch holds is not guessed at: the answer starts at the oldest byte the watch has, and `lost`
+       * counts about how many lines could not be filled in (the bytes gone by over an average line's width).
+       */
+      from(place: ConsolePlace | null): { lines: string[], place: ConsolePlace, lost: number | null } {
+        const base = shared.bytes.base
+        const from = place && place.epoch === shared.epoch ? Math.max(place.at, base) : base
+        let lost: number | null = null
+        if (place) {
+          const gone = place.epoch === shared.epoch ? base - place.at : base - 0
+          if (gone > 0) lost = Math.max(1, Math.round(gone / 80))
+        }
+        const bytes = shared.bytes.slice(from).toString('utf8')
+        const lines = bytes ? bytes.split('\n') : []
+        if (lines.at(-1) === '') lines.pop()
+        return { lines, place: { epoch: shared.epoch, at: shared.bytes.end }, lost }
+      },
       send: () => { throw new BoardError('invalid', '看串口的连接不能输入；输入要拿锁走 /api/console/input') },
       onOutput: fn => { outputs.add(fn); return () => outputs.delete(fn) },
       onClose: fn => { closes.add(fn) },
@@ -152,6 +182,7 @@ export class Consoles {
         shared.idle?.unref?.()
       },
     }
+    return view
   }
 
   private drop(watch: Watch) {

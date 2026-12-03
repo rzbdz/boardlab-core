@@ -22,15 +22,20 @@ class Flaky implements Backend {
   closers: Array<(reason: string) => void> = []
   relay: Backend['relay'] = { reset: async () => {}, enterDownload: async () => {} }
   download: Backend['download'] = { stage: async () => '', present: async () => false }
+  /** The test writes output into the console, through the session the watch opened. */
+  say(data: string) { this.writers.forEach(fn => fn(Buffer.from(data, 'utf8'))) }
+  private readonly writers: Array<(data: Buffer) => void> = []
   serial: Backend['serial'] = {
     open: async () => {
       this.opens++
       if (!this.working) throw new Error('serial adapter unplugged')
       const closes: Array<(reason: string) => void> = []
       this.closers.push(reason => closes.forEach(fn => fn(reason)))
+      const outputs = new Set<(data: Buffer) => void>()
+      this.writers.push(data => outputs.forEach(fn => fn(data)))
       const session: ConsoleSession = {
         hello: { alias: 'b', device: null, baud: 115200, transport: 'test' }, history: ['boot'],
-        send: () => {}, onOutput: () => () => {}, onClose: fn => { closes.push(fn) }, close: () => {},
+        send: () => {}, onOutput: fn => { outputs.add(fn); return () => outputs.delete(fn) }, onClose: fn => { closes.push(fn) }, close: () => {},
       }
       return session
     },
@@ -111,10 +116,86 @@ describe('watched consoles', () => {
       const reader = live.body!.getReader()
       let text = ''
       while (!text.includes('event: history')) text += new TextDecoder().decode((await reader.read()).value)
-      expect(text).toContain(`event: hello\ndata: ${JSON.stringify({ boot: svc.kernel.boot })}`)
+      expect(text).toContain(`event: hello\ndata: ${JSON.stringify({ boot: svc.kernel.boot, stamp: null })}`)
       svc.consoles.shutdown('服务重启')
       for (;;) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value) }
       expect(text).toContain('event: restart\ndata: {"reason":"服务重启"}')
+    } finally { await running.close() }
+  })
+})
+
+describe('resuming a console by byte offset', () => {
+  it('hands a viewer exactly the bytes after its place, even when the same line is printed twice', async () => {
+    const { svc, backend } = lab(Date.now)
+    backend.working = true
+    const session = await svc.consoles.open('b')
+    // What the page was given: the history, ending where the watch is.
+    expect(session.place.at).toBe(Buffer.byteLength('boot\n', 'utf8'))
+    expect(session.from(null).lines).toEqual(['boot'])
+    backend.say('line one\n')
+    const first = session.from(null)
+    expect(first.lines).toEqual(['boot', 'line one'])
+    expect(first.place.at).toBe(Buffer.byteLength('boot\nline one\n', 'utf8'))
+    // The same line printed twice: a page resuming from after the first one is not handed that copy again.
+    backend.say('same\nsame\n')
+    expect(session.from({ epoch: first.place.epoch, at: first.place.at + 'same\n'.length }).lines).toEqual(['same'])
+    // Nothing since the newest output: nothing to hand over, and no loss.
+    const end = session.from(null).place
+    expect(session.from({ epoch: end.epoch, at: end.at })).toEqual({ lines: [], place: end, lost: null })
+    session.close()
+  })
+
+  it('says about how much a console that printed more than it keeps could not fill in', async () => {
+    const { svc, backend } = lab(Date.now)
+    backend.working = true
+    const session = await svc.consoles.open('b')
+    const epoch = session.place.epoch
+    // A watch that keeps little: what it printed is soon older than what it holds (the default keeps 8 MB).
+    const many = `${'x'.repeat(1000)}\n`
+    for (let i = 0; i < 9000; i++) backend.say(many)
+    const lost = session.from({ epoch, at: 0 })
+    expect(lost.lost).toBeGreaterThan(0)
+    expect(lost.lines.length).toBeGreaterThan(0)
+    // Where the answer leaves the page: the newest output, not the place it asked from.
+    expect(lost.place).toEqual(session.from(null).place)
+    session.close()
+  })
+
+  it('resumes the event stream from a place: the history is only what came after it', async () => {
+    const { svc, backend } = lab(Date.now)
+    backend.working = true
+    const port = 44000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'p.sock'), uiDir: null })
+    try {
+      const first = await fetch(`http://127.0.0.1:${port}/api/console?board=b`, { headers: { Accept: 'text/event-stream' } })
+      const reader = first.body!.getReader()
+      let text = ''
+      while (!text.includes('event: place')) text += new TextDecoder().decode((await reader.read()).value)
+      const place = JSON.parse(/event: place\ndata: (.*)\n\n/.exec(text)![1]!)
+      // What the first connection was given, byte for byte.
+      expect(place.epoch).toMatch(/^[0-9a-z]+$/)
+      expect(place.at).toBe(Buffer.byteLength('boot\n', 'utf8'))
+      await reader.cancel()
+      backend.say('during the drop\n')
+      const second = await fetch(`http://127.0.0.1:${port}/api/console?board=b&since=${place.epoch}:${place.at}`, { headers: { Accept: 'text/event-stream' } })
+      const again = second.body!.getReader()
+      text = ''
+      while (!text.includes('event: place')) text += new TextDecoder().decode((await again.read()).value)
+      // Only what came while the page was away — the history it was given is not repeated.
+      expect(text).toContain('event: history\ndata: ["during the drop"]')
+      expect(text).not.toContain('event: history\ndata: ["boot"')
+      const moved = JSON.parse(/event: place\ndata: (.*)\n\n/.exec(text)![1]!)
+      expect(moved).toEqual({ epoch: place.epoch, at: Buffer.byteLength('boot\nduring the drop\n', 'utf8'), lost: null })
+      await again.cancel()
+      // A place of another watch is not guessed at: the oldest output the watch has, and how much is missing.
+      const other = await fetch(`http://127.0.0.1:${port}/api/console?board=b&since=zz9:5`, { headers: { Accept: 'text/event-stream' } })
+      const third = other.body!.getReader()
+      text = ''
+      while (!text.includes('event: place')) text += new TextDecoder().decode((await third.read()).value)
+      expect(text).toContain('event: history\ndata: ["boot","during the drop"]')
+      // Its place is the watch's own; nothing newer is missing, so nothing is said to be lost.
+      expect((JSON.parse(/event: place\ndata: (.*)\n\n/.exec(text)![1]!) as { lost: number }).lost ?? 0).toBe(0)
+      await third.cancel()
     } finally { await running.close() }
   })
 })
