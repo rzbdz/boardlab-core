@@ -289,7 +289,7 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
     if (offered.length) {
       // On top of this build's own groups, so `boardlab help` keeps listing them beside the market's.
       extend({ groups: withMarketCommands(present(), offered, () => client), commands: [] })
-      // The command asked for may be the one this boardd just offered (`boardlab boardctrl …`).
+      // The command asked for may be the one this boardd just offered (a market module's own group).
       command = COMMANDS.get(name)
     }
   }

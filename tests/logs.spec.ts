@@ -65,7 +65,7 @@ describe('reading a log', () => {
     expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }).matched).toBe(0)
     expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }, '^(\\w{3} \\d\\d \\d\\d:\\d\\d:\\d\\d) ')).toMatchObject({ hits: [103], matched: 4 })
     // A pattern that is not one (lookbehind, broken) falls back to the common form rather than failing every line.
-    expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }, '(?<=x)y')).toBeStructurallyLogRange()
+    expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }, '(?<=x)y')).toMatchObject({ matched: 0 })
   })
 
   it('reads a window around a line by its number or position, and says whether the log goes on', () => {

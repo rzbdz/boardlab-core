@@ -224,7 +224,7 @@ export class Consoles {
     const maxHits = Math.max(1, Math.min(query.maxHits ?? MAX_HITS, MAX_HITS))
     if (query.at != null && !/^[\x21-\x7e]{1,80}$/.test(query.at)) throw new BoardError('invalid', `at 不对：${query.at}`)
     // Where a range's lines are: a plain search over it that asks for one number instead of the lines. An indexed
-    // backend answers this from its day files without reading them (bsp's `log.bounds` gives the range's ends).
+    // backend answers this from its own files without reading them (its log answers a range with its ends).
     const bounds = query.bounds === true
     const asked: LogQuery = bounds
       ? { since: query.since, until: query.until, hits: true, maxHits: 1 }
