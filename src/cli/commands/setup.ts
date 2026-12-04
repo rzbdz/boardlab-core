@@ -175,7 +175,10 @@ const version: Command = {
     // comparison falls back to it rather than going silent. Troy never reloads by release (`known boundary #12`'s
     // remaining half); this command is what catches it from a terminal.
     const served = boardd?.version ? { version: boardd.version, revision: boardd.revision } : api ? { version: api.version, revision: api.revision } : null
-    const differs = !!served && (served.version !== mine.version || (!!served.revision && served.revision !== mine.revision))
+    // A client install writes the short revision (`git rev-parse --short`), a boardd release the full one: the same
+    // commit in two spellings is one release, so one that is a prefix of the other is compared by prefix.
+    const sameCommit = (a: string, b: string) => a === b || (a.length < b.length ? b.startsWith(a) : a.startsWith(b))
+    const differs = !!served && (served.version !== mine.version || (!!served.revision && !sameCommit(served.revision, mine.revision)))
     out({ cli: mine, boardd, api, error, differs }, () => {
       console.log(`boardlab ${mine.version}（${mine.revision}）`)
       if (boardd?.version) console.log(`boardd   ${boardd.version}（${boardd.revision}）${boardd.newer && boardd.latest ? `，有新版 ${boardd.latest.version}：boardlab update` : ''}`)

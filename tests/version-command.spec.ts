@@ -53,6 +53,17 @@ describe('boardlab version', () => {
     expect(rebuilt.value.differs).toBe(true)
   })
 
+  it('reads a short revision and the full one for it as the same commit, not a rebuilt release', async () => {
+    // A client install names the release by `git rev-parse --short`; a boardd's release carries the full revision. An
+    // RC installed on this machine beside the boardd it was cut for must not report itself as a mismatch.
+    const same = await run({ version: '0.5.4rc1', revision: '44ab8c7' }, { system: { version: '0.5.4rc1', revision: '44ab8c716d9ccd9b4bae037691f75666ed7ba719', newer: false, latest: null } })
+    expect(same.value.differs).toBe(false)
+    expect(same.lines.join('\n')).not.toContain('不是同一个版本')
+    // A different commit still is one, however short the name is.
+    const other = await run({ version: '0.5.4rc1', revision: '7b1ce1a' }, { system: { version: '0.5.4rc1', revision: '44ab8c716d9ccd9b4bae037691f75666ed7ba719', newer: false, latest: null } })
+    expect(other.value.differs).toBe(true)
+  })
+
   it('does not call a boardd that cannot say its version (an older one without the system module) a mismatch', async () => {
     const { value, lines } = await run({ version: '0.5.3', revision: 'abc1234' }, { system: undefined })
     expect(value.differs).toBe(false)
