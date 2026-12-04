@@ -53,7 +53,9 @@ const commands: Command[] = [
               console.log(`${method.id}\t${method.title}：${method.about}`)
               for (const field of method.fields ?? []) {
                 const options = field.options?.length ? `（${field.options.map(option => `${option.value}=${option.label}`).join('，')}）` : ''
-                console.log(`  --set ${field.id}=<${field.label}>${field.required ? ' 必填' : ''}${options}`)
+                // What the backend says about the field travels too: a hint to type, a value it starts from, a rule.
+                const hint = [field.placeholder, field.initial != null ? `默认 ${field.initial}` : null, field.note].filter(Boolean).join('；')
+                console.log(`  --set ${field.id}=<${field.label}>${field.required ? ' 必填' : ''}${options}${hint ? ` — ${hint}` : ''}`)
               }
             }
           }

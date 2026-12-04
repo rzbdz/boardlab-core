@@ -88,7 +88,7 @@ export class Download {
   async boot(board: string, caller: Caller, input: { die?: string, files: string[] }, signal?: AbortSignal): Promise<string> {
     const lease = this.lab.locks.authorize(board, caller)
     const { board: target, chip, route } = this.port(board, input.die)
-    if (!input.files.length) throw new BoardError('invalid', '要按顺序给出启动文件，例如 fsbl u-boot-opensbi /path/Image.itb')
+    if (!input.files.length) throw new BoardError('invalid', '要按顺序给出启动文件：boardd 自带固件的名字，或文件的绝对路径')
     const files: BootFile[] = input.files.map(path => {
       if (FIRMWARE_NAME.test(path)) { const firmware = this.verifiedFirmware(path, target.soc); return { path: firmware.path, sha256: firmware.sha256 } }
       const sent = path.match(/^sha256:([0-9a-f]{64})$/)
