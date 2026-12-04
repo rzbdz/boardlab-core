@@ -151,10 +151,14 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
   const server = await serve(lab, { port, hosts: options.hosts, origins: options.origins, cli: options.cli, stateDir: options.stateDir, socketPath: socketPathFor(options.stateDir), uiDir, docsDir: options.shipped?.('docs/help') ?? null, version: options.version, revision: options.revision, ownSocket: !options.worker, handed: options.handed, observe: options.observe, sdkDir: options.shipped?.('dist') ?? null, marketSdk: options.shipped?.('dist/sdk.js') ?? null, marketCommands: async () => commandGroups.flatMap(describe), marketCli: commandFiles.join(delimiter), marketDocs: () => marketDocs })
   const address = server.http[0]?.address()
   // How this boardd asks for a new process of its own (a module installed or taken out): the CLI wires `reload` when it
-  // runs as a worker under a supervisor.
+  // runs as a worker under a supervisor. It is the lab's own field, which modules read (`lab.reloader`), so setting it
+  // here is what makes a module see one — and a boardd on its own, with no supervisor to ask, leaves it undefined
+  // rather than handing modules a function that asks nobody.
   const handle: Boardd = {
     lab, port: address && typeof address === 'object' ? address.port : port, uiDir, config, hosts: ['127.0.0.1', ...(options.hosts ?? [])],
     accept: server.accept, connections: server.connections, stopListening: server.stopListening, closeIdle: server.closeIdle, endEvents: server.endEvents,
+    get reload() { return lab.reloader },
+    set reload(reload: ((why: string) => void) | undefined) { lab.reloader = reload },
     async close() {
       lab.stop()
       // Viewers are told boardd is restarting rather than seeing their streams cut; the events go out before the sockets.
@@ -163,8 +167,6 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
       await server.close(); db.close()
     },
   }
-  // Modules (the market's page) ask through the lab for a boardd that loads what its configuration says now.
-  lab.reloader = why => handle.reload?.(why)
   // A run another worker still does (one an upgrade left) is cancelled by that worker, through the supervisor.
   lab.cancelElsewhere = (run, by, pid) => handle.cancelElsewhere?.(run, by, pid) ?? Promise.resolve(false)
   return handle
