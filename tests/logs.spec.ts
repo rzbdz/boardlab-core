@@ -57,6 +57,17 @@ describe('reading a log', () => {
     expect(inRange(readLog(lines, 100, 'e1', { since: '2026-11-11 00:00:00', hits: true, maxHits: 1 })).base).toBeUndefined()
   })
 
+  it('reads a range where the backend says its lines carry the time, not only in the common stamp form', () => {
+    // A backend reports its own prefix (ConsoleHello.stamp): here a fixed date and seconds only, unframed.
+    const own = Array.from({ length: 10 }, (_, i) => `Nov 10 08:00:0${i} line ${i}`)
+    const since = 'Nov 10 08:00:03', until = 'Nov 10 08:00:06'
+    // The common form sees nothing in these lines; the backend's own pattern finds the range.
+    expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }).matched).toBe(0)
+    expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }, '^(\\w{3} \\d\\d \\d\\d:\\d\\d:\\d\\d) ')).toMatchObject({ hits: [103], matched: 4 })
+    // A pattern that is not one (lookbehind, broken) falls back to the common form rather than failing every line.
+    expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }, '(?<=x)y')).toBeStructurallyLogRange()
+  })
+
   it('reads a window around a line by its number or position, and says whether the log goes on', () => {
     // Numbered from 100: the 100 lines before were dropped from the buffer.
     const middle = readLog(lines, 100, 'e1', { at: 'line:105', before: 2, after: 1 })

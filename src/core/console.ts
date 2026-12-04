@@ -3,9 +3,9 @@ export interface ConsoleHello {
   alias: string, device: string | null, baud: number, transport: string
   /**
    * How this backend prefixes a line of history or output with the time it was read, as a regular expression source
-   * whose first group is the time of day (`^\[(\d\d:\d\d:\d\d)\] `, say). A page shows that time at the line's start
-   * and does not draw the prefix itself; a backend that stamps nothing leaves it out. The page knows no backend's
-   * format: it is the backend's own.
+   * whose first group is the time (`^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] `, say: what a page shows at the line's start,
+   * and where a log's time range reads the time it filters by). A backend that stamps nothing leaves it out. The page
+   * knows no backend's format: it is the backend's own.
    */
   stamp?: string
 }

@@ -247,7 +247,8 @@ export class Consoles {
     // Read in place: a line is taken (and its colours stripped) only when the answer needs it.
     const held = watch.lines, partial = watch.partial
     const lines: LogLines = { length: held.length + (partial ? 1 : 0), at: index => stripAnsi(index < held.length ? held.get(held.base + index)! : partial) }
-    const read = readLog(lines, held.base, watch.epoch, asked)
+    // The range is read where the backend stamps the time, by that backend's own pattern (the console's `stamp`).
+    const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp)
     session.close()
     return { ...(bounds ? inRange(read) : read), source: 'buffer' }
   }
@@ -360,6 +361,11 @@ export class Consoles {
 }
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]/
+/** A backend's own stamp pattern, when it is one core can use: a first group of the time, no lookbehind or capture tricks. */
+function stampPattern(source: string): RegExp | null {
+  if (!source || source.length > 400 || /\(\?<|\(\?P/.test(source)) return null
+  try { return new RegExp(source) } catch { return null }
+}
 /** At most this many lines on either side of a window, and this many match numbers from one search. */
 export const MAX_SPAN = 5000
 export const MAX_HITS = 1_000_000
@@ -382,7 +388,7 @@ export function inRange(found: LogRange): LogRange {
 /** Lines read by index without copying them: an array, or a console's ring. */
 export interface LogLines { length: number, at(index: number): string }
 
-export function readLog(lines: LogLines | string[], base: number, epoch: string, query: LogQuery): LogRange {
+export function readLog(lines: LogLines | string[], base: number, epoch: string, query: LogQuery, stamp?: string): LogRange {
   if (Array.isArray(lines)) { const list = lines; lines = { length: list.length, at: index => list[index]! } }
   const log = lines
   const total = lines.length
@@ -393,7 +399,7 @@ export function readLog(lines: LogLines | string[], base: number, epoch: string,
     const rest: LogLines = skip ? { length: total - skip, at: index => log.at(skip + index) } : log
     const boots = query.marks ? findBootLines(rest, base + skip, query.marks, query.maxMarks) : null
     if (boots && !query.grep) return { lines: [], matched: 0, truncated: false, total, base, positions: [], numbers: [], ...boots }
-    const { indexes, ...found } = filterLog(rest, query)
+    const { indexes, ...found } = filterLog(rest, query, stamp)
     if (found.hits) found.hits = found.hits.map(index => base + skip + index)
     return { ...found, total, base, positions: indexes.map(index => name(skip + index)), numbers: indexes.map(index => base + skip + index), ...boots }
   }
@@ -426,7 +432,7 @@ export function readLog(lines: LogLines | string[], base: number, epoch: string,
  * Lines stamped within the range (unstamped ones go with the line before), matching the search, capped; with `hits`,
  * the indexes of every match (at most `maxHits`) instead of the lines. `indexes` says where each line kept is in `lines`.
  */
-export function filterLog(lines: LogLines | string[], query: LogQuery): LogRange & { indexes: number[] } {
+export function filterLog(lines: LogLines | string[], query: LogQuery, stamp?: string): LogRange & { indexes: number[] } {
   if (Array.isArray(lines)) { const list = lines; lines = { length: list.length, at: index => list[index]! } }
   const log = lines
   const lo = (query.since ?? '').slice(0, 19), hi = (query.until ?? '9999').slice(0, 19)
@@ -436,10 +442,12 @@ export function filterLog(lines: LogLines | string[], query: LogQuery): LogRange
   let inside = !lo
   const found: number[] = []
   let matched = 0
+  // A backend that reports how it stamps a line says where its time is; one that does not keeps the common form.
+  const pattern = stamp ? stampPattern(stamp) : null
   for (let index = 0; index < lines.length; index++) {
     const line = log.at(index)
-    const stamp = STAMP.exec(line)?.[1]
-    if (stamp) inside = lo <= stamp && stamp <= hi
+    const at = (pattern ?? STAMP).exec(line)?.[1] ?? (pattern ? STAMP.exec(line)?.[1] : undefined)
+    if (at) inside = lo <= at && at <= hi
     if (!inside || (needle && !line.toLowerCase().includes(needle)) || (rx && !rx.test(line))) continue
     matched++
     if (query.hits ? found.length < maxHits : true) found.push(index)
