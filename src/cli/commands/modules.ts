@@ -10,11 +10,11 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { marketsDir, marketsFile, marketsOf, readMarket, readRecords, syncMarket, type MarketRecord } from '../../server/markets.ts'
+import { marketsDir, marketsFile, marketsOf, readMarket, readRecords, syncMarket, type MarketRecord, type ModuleMarket } from '../../server/markets.ts'
 
 /** Git's own environment for a market fetch: no prompt, and a C locale so a message parses the same everywhere. */
 const GIT_ENV = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }
-import type { Command, CommandGroup } from '../command.ts'
+import type { Command, CommandContext, CommandGroup } from '../command.ts'
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
@@ -26,22 +26,58 @@ function save(stateDir: string, records: MarketRecord[]) {
 /** boardd's configuration file: `--config`, `$BOARDLAB_CONFIG`, or the default in its state directory, as boardd finds it. */
 const configPath = (stateDir: string, config: string | undefined) => config ?? process.env.BOARDLAB_CONFIG ?? join(stateDir, 'boardd.json')
 
-/** A configuration as it is, its `modules` as `{id: settings}` (empty when it has none); a file that is not one is refused. */
-function readConfig(path: string): { modules: Record<string, Record<string, unknown>> } & Record<string, unknown> {
-  if (!existsSync(path)) return { modules: {} }
+/**
+ * A configuration as it is, its `modules` as `{id: settings}`: a list of ids, or no `modules` at all, is every module
+ * of the distribution, exactly as boardd reads it. A file that is not boardd's is refused, never rewritten.
+ */
+function readConfig(path: string, available: string[]): { modules: Record<string, Record<string, unknown>> } & Record<string, unknown> {
+  if (!existsSync(path)) return { modules: Object.fromEntries(available.map(id => [id, {}])) }
   let raw: unknown
   try { raw = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { throw new Error(`boardd 的配置 ${path} 读不了：${(error as Error).message}`) }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${path} 不像是 boardd 的配置（要是一个 JSON 对象）`)
   const { modules, ...rest } = raw as Record<string, unknown>
-  if (Array.isArray(modules)) throw new Error(`${path} 的 modules 是模块名的列表，改不了：把它写成 {模块名: 设置}`)
-  if (modules !== undefined && (!modules || typeof modules !== 'object')) throw new Error(`${path} 的 modules 要是 {模块名: 设置}`)
-  return { ...rest, modules: (modules ?? {}) as Record<string, Record<string, unknown>> }
+  // A list of ids is boardd's own form for "these, with their defaults": it says the same thing as the map, so it is
+  // read rather than refused (a list with anything else in it is not one).
+  if (Array.isArray(modules)) {
+    if (!modules.every(id => typeof id === 'string')) throw new Error(`${path} 的 modules 要是模块名的数组，或 {模块名: 设置}`)
+    return { ...rest, modules: Object.fromEntries(modules.map(id => [id as string, {}])) }
+  }
+  if (modules !== undefined && (!modules || typeof modules !== 'object')) throw new Error(`${path} 的 modules 要是模块名的数组，或 {模块名: 设置}`)
+  // No `modules` at all is every module the distribution has (boardd's own rule): writing only the one being installed
+  // over it would take the rest away.
+  if (modules === undefined) return { ...rest, modules: Object.fromEntries(available.map(id => [id, {}])) }
+  return { ...rest, modules: modules as Record<string, Record<string, unknown>> }
 }
 
 /** Write it back, keeping every key that is not `modules` as it was (hand-written settings, timing, a note of one's own). */
 function writeConfig(path: string, config: Record<string, unknown>) {
   writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`)
 }
+
+/** What a module asks for and offers, by id. */
+type Description = { inject: string[], provide: string[] }
+type PluginInfo = { id: string, inject: string[], provide: string[] }
+
+/** What the markets' manifests and a running boardd's report each say about `inject`/`provide`. */
+function descriptions(markets: ModuleMarket[], plugins: PluginInfo[]): Map<string, Description> {
+  const map = new Map<string, Description>()
+  for (const module of markets.flatMap(market => market.modules)) map.set(module.id, { inject: module.inject, provide: module.provide })
+  for (const plugin of plugins) map.set(plugin.id, { inject: plugin.inject, provide: plugin.provide })
+  return map
+}
+
+/** A service name is answered by a module's own id, or by a name it says it provides. */
+const provides = (id: string, known: Map<string, Description>) => new Set([id, ...(known.get(id)?.provide ?? [])])
+
+/** What the modules this configuration selects answer, all together. */
+function answered(modules: Record<string, unknown>, known: Map<string, Description>): Set<string> {
+  const names = new Set<string>()
+  for (const id of Object.keys(modules)) for (const name of provides(id, known)) names.add(name)
+  return names
+}
+
+/** The ids this distribution itself brings: its catalog. Known without a boardd, which is when a machine is set up. */
+const distributable = (catalog: CommandContext['catalog']): string[] => catalog.map(entry => entry.id)
 
 const commands: Command[] = [
   {
@@ -144,14 +180,18 @@ const commands: Command[] = [
     usage: [
       'module [list] [--tag <标签>]\tboardd 装了哪些模块：它是什么、要什么、给什么、在不在跑；--tag 只看带这个标签的',
       'module search <文字>\t在装了的模块和模块市场里按名字、说明和标签找',
-      'module change <市场> <模块> <设置文件|->\t改一个市场模块在 boardd 配置里的设置（- 从标准输入读 JSON）',
-      'module install <模块>\t把这个市场里的一个模块装进 boardd 的配置（页面装了会自己让 boardd 重新加载；这里只改配置，重启 boardd 生效）',
-      'module uninstall <模块>\t把它从 boardd 的配置里拿掉（代码和设置留在市场里；重启 boardd 生效）',
+      'module change [<市场>] <模块> <设置文件|->\t改 boardd 配置里一个模块的设置（- 从标准输入读 JSON）',
+      'module install <模块>\t把一个市场里的模块装进 boardd 的配置（页面装了会自己让 boardd 重新加载；这里只改配置，重启 boardd 生效）',
+      'module uninstall <模块>\t把它从 boardd 的配置里拿掉，连同它的设置（代码还在市场里；重启 boardd 生效）',
     ],
-    async run({ args, client, flag, out, stateDir }) {
+    async run({ args, client, catalog, flag, out, stateDir }) {
       const action = args[0] ?? 'list'
-      const state = await client.state()
-      const plugins = state.plugins ?? []
+      // The file is what install and uninstall change, and they must work with no boardd running (that is when a
+      // machine is set up). Only what reports a running boardd's modules reads its state.
+      const plugins = action === 'install' || action === 'uninstall'
+        ? (await client.state().catch(() => null))?.plugins ?? []
+        : (await client.state()).plugins ?? []
+      const available = distributable(catalog)
       if (action === 'search') {
         const text = args.slice(1).join(' ').toLowerCase()
         if (!text) throw new Error('用法：boardlab module search <文字>')
@@ -172,36 +212,60 @@ const commands: Command[] = [
         })
       }
       if (action === 'change') {
-        const [market, id, file] = [args[1], args[2], args[3]]
-        if (!market || !id || !file) throw new Error('用法：boardlab module change <市场> <模块> <设置文件|->')
+        // `change <模块> <文件>`, and the older `change <市场> <模块> <文件>`: the market a module came from does not
+        // decide where its settings are written, so its name is accepted and not needed.
+        const rest = args.slice(1)
+        const [id, file] = rest.length >= 3 ? [rest[1], rest[2]] : [rest[0], rest[1]]
+        if (!id || !file) throw new Error('用法：boardlab module change [<市场>] <模块> <设置文件|->')
         const raw = file === '-' ? readFileSync(0, 'utf8') : readFileSync(file, 'utf8')
         let settings: unknown
         try { settings = JSON.parse(raw) } catch (error) { throw new Error(`设置要是一个 JSON 对象：${(error as Error).message}`) }
         if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('设置要是一个 JSON 对象')
         const path = configPath(stateDir, flag('config'))
-        const config = readConfig(path)
+        const config = readConfig(path, available)
         config.modules = { ...config.modules, [id]: settings as Record<string, unknown> }
         writeConfig(path, config)
-        return out({ market, module: id, settings, config: path }, () => console.log(`写好了 ${path} 里 ${id} 的设置；重启 boardd 生效`))
+        return out({ module: id, settings, config: path }, () => console.log(`写好了 ${path} 里 ${id} 的设置；重启 boardd 生效`))
       }
       if (action === 'install' || action === 'uninstall') {
         const id = args[1]
         if (!id) throw new Error(`用法：boardlab module ${action} <模块>`)
+        const markets = marketsOf(stateDir)
+        const known = descriptions(markets, plugins)
+        // A module the distribution brings is not a market's to add or take away: boardd refuses such a configuration
+        // at start, so this refuses before writing one.
+        if (available.includes(id)) throw new Error(`${id} 随 boardlab 提供，不是市场里的模块：装不了也卸不掉`)
         if (action === 'install') {
-          const offered = marketsOf(stateDir).flatMap(market => market.modules.map(module => ({ market: market.id, module }))).find(item => item.module.id === id)
-          if (!offered) throw new Error(`没有哪个市场提供 ${id}：boardlab module search ${id} 找找`)
+          const offering = markets.filter(market => market.modules.some(module => module.id === id))
+          if (!offering.length) throw new Error(`没有哪个市场提供 ${id}：boardlab module search ${id} 找找`)
+          // Two markets offering one id is a boardd that will not start (it cannot tell which copy to run): refuse now,
+          // with their names, rather than write a configuration the next start dies on.
+          if (offering.length > 1) throw new Error(`${id} 有几个市场都提供：${offering.map(market => market.id).join('、')}（留一个市场再装）`)
         }
         const path = configPath(stateDir, flag('config'))
-        const config = readConfig(path)
+        const config = readConfig(path, available)
         if (action === 'install' && id in config.modules) throw new Error(`${id} 已经装着了：boardlab module list 看它跑没跑`)
         if (action === 'uninstall' && !(id in config.modules)) throw new Error(`${id} 没有装在 ${path} 里`)
         const modules = { ...config.modules }
-        if (action === 'install') modules[id] = {}
-        else delete modules[id]
+        const notes: string[] = []
+        if (action === 'install') {
+          modules[id] = {}
+          // What it takes has to be loaded too: say what is still missing instead of letting boardd start it pending.
+          const have = answered(modules, known)
+          const missing = (known.get(id)?.inject ?? []).filter(name => !have.has(name))
+          if (missing.length) notes.push(`它要的 ${missing.join('、')} 还没有模块提供：启动后它会等着或起不来`)
+        } else {
+          delete modules[id]
+          // Whoever took the service this module answered will be left waiting: say who, before they find out at start.
+          const gone = provides(id, known)
+          const waiting = Object.keys(modules).filter(other => (known.get(other)?.inject ?? []).some(name => gone.has(name)))
+          if (waiting.length) notes.push(`${waiting.join('、')} 要它提供的服务：卸掉后那几个会等着或起不来`)
+        }
         writeConfig(path, { ...config, modules })
-        return out({ [action === 'install' ? 'installed' : 'removed']: id, config: path }, () => console.log(
-          action === 'install' ? `装了 ${id}：写进了 ${path}。重启 boardd（或者用页面上的「重新加载」）后生效`
-            : `从 ${path} 里拿掉了 ${id}：代码和设置还在市场里。重启 boardd 后生效`))
+        const note = notes.length ? `。注意：${notes.join('；')}` : ''
+        return out({ [action === 'install' ? 'installed' : 'removed']: id, config: path, notes }, () => console.log(
+          action === 'install' ? `装了 ${id}：写进了 ${path}。重启 boardd（或者用页面上的「重新加载」）后生效${note}`
+            : `从 ${path} 里拿掉了 ${id}：它的设置也一起删了，代码还在市场里。重启 boardd 后生效${note}`))
       }
       const words = action === 'list' ? args.slice(1) : []
       const tag = flag('tag')
