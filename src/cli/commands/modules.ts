@@ -23,6 +23,26 @@ function save(stateDir: string, records: MarketRecord[]) {
   writeFileSync(marketsFile(stateDir), `${JSON.stringify({ markets: records }, null, 2)}\n`)
 }
 
+/** boardd's configuration file: `--config`, `$BOARDLAB_CONFIG`, or the default in its state directory, as boardd finds it. */
+const configPath = (stateDir: string, config: string | undefined) => config ?? process.env.BOARDLAB_CONFIG ?? join(stateDir, 'boardd.json')
+
+/** A configuration as it is, its `modules` as `{id: settings}` (empty when it has none); a file that is not one is refused. */
+function readConfig(path: string): { modules: Record<string, Record<string, unknown>> } & Record<string, unknown> {
+  if (!existsSync(path)) return { modules: {} }
+  let raw: unknown
+  try { raw = JSON.parse(readFileSync(path, 'utf8')) } catch (error) { throw new Error(`boardd 的配置 ${path} 读不了：${(error as Error).message}`) }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${path} 不像是 boardd 的配置（要是一个 JSON 对象）`)
+  const { modules, ...rest } = raw as Record<string, unknown>
+  if (Array.isArray(modules)) throw new Error(`${path} 的 modules 是模块名的列表，改不了：把它写成 {模块名: 设置}`)
+  if (modules !== undefined && (!modules || typeof modules !== 'object')) throw new Error(`${path} 的 modules 要是 {模块名: 设置}`)
+  return { ...rest, modules: (modules ?? {}) as Record<string, Record<string, unknown>> }
+}
+
+/** Write it back, keeping every key that is not `modules` as it was (hand-written settings, timing, a note of one's own). */
+function writeConfig(path: string, config: Record<string, unknown>) {
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`)
+}
+
 const commands: Command[] = [
   {
     name: 'market', noBoard: true, boarddState: true,
@@ -125,6 +145,8 @@ const commands: Command[] = [
       'module [list] [--tag <标签>]\tboardd 装了哪些模块：它是什么、要什么、给什么、在不在跑；--tag 只看带这个标签的',
       'module search <文字>\t在装了的模块和模块市场里按名字、说明和标签找',
       'module change <市场> <模块> <设置文件|->\t改一个市场模块在 boardd 配置里的设置（- 从标准输入读 JSON）',
+      'module install <模块>\t把这个市场里的一个模块装进 boardd 的配置（页面装了会自己让 boardd 重新加载；这里只改配置，重启 boardd 生效）',
+      'module uninstall <模块>\t把它从 boardd 的配置里拿掉（代码和设置留在市场里；重启 boardd 生效）',
     ],
     async run({ args, client, flag, out, stateDir }) {
       const action = args[0] ?? 'list'
@@ -156,13 +178,30 @@ const commands: Command[] = [
         let settings: unknown
         try { settings = JSON.parse(raw) } catch (error) { throw new Error(`设置要是一个 JSON 对象：${(error as Error).message}`) }
         if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('设置要是一个 JSON 对象')
-        const path = flag('config') ?? join(stateDir, 'boardd.json')
-        const config = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as { modules?: unknown } : {}
-        const modules = config.modules === undefined ? {} : config.modules
-        if (Array.isArray(modules)) throw new Error(`${path} 的 modules 是模块名的列表，改不了设置：把它写成 {模块名: 设置}`)
-        config.modules = { ...(modules as object), [id]: settings }
-        writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`)
+        const path = configPath(stateDir, flag('config'))
+        const config = readConfig(path)
+        config.modules = { ...config.modules, [id]: settings as Record<string, unknown> }
+        writeConfig(path, config)
         return out({ market, module: id, settings, config: path }, () => console.log(`写好了 ${path} 里 ${id} 的设置；重启 boardd 生效`))
+      }
+      if (action === 'install' || action === 'uninstall') {
+        const id = args[1]
+        if (!id) throw new Error(`用法：boardlab module ${action} <模块>`)
+        if (action === 'install') {
+          const offered = marketsOf(stateDir).flatMap(market => market.modules.map(module => ({ market: market.id, module }))).find(item => item.module.id === id)
+          if (!offered) throw new Error(`没有哪个市场提供 ${id}：boardlab module search ${id} 找找`)
+        }
+        const path = configPath(stateDir, flag('config'))
+        const config = readConfig(path)
+        if (action === 'install' && id in config.modules) throw new Error(`${id} 已经装着了：boardlab module list 看它跑没跑`)
+        if (action === 'uninstall' && !(id in config.modules)) throw new Error(`${id} 没有装在 ${path} 里`)
+        const modules = { ...config.modules }
+        if (action === 'install') modules[id] = {}
+        else delete modules[id]
+        writeConfig(path, { ...config, modules })
+        return out({ [action === 'install' ? 'installed' : 'removed']: id, config: path }, () => console.log(
+          action === 'install' ? `装了 ${id}：写进了 ${path}。重启 boardd（或者用页面上的「重新加载」）后生效`
+            : `从 ${path} 里拿掉了 ${id}：代码和设置还在市场里。重启 boardd 后生效`))
       }
       const words = action === 'list' ? args.slice(1) : []
       const tag = flag('tag')
