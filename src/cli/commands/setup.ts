@@ -158,27 +158,43 @@ function cliVersion(): ReleaseIdentity {
   return releaseIdentity()
 }
 
+/**
+ * What a boardd says it is, and whether that is the release this CLI is: the version decides, and the same version
+ * with another build's revision is another build of it (an RC cut from the same commit). A client install writes the
+ * short revision (`git rev-parse --short`) and a boardd release the full one, so one that is a prefix of the other is
+ * the same commit. A boardd of an older release has no `/api/system/version` (the system module brings it):
+ * `/api/version` is the gateway's own answer, so the comparison falls back to it rather than going quiet.
+ */
+function releaseOf(client: BoardsClient): Promise<{ system: { version?: string, revision?: string, newer?: boolean, latest?: { version: string } | null } | null, api: { version: string, revision: string, api: number } | null, error: string | null }> {
+  return (async () => {
+    let system: { version?: string, revision?: string, newer?: boolean, latest?: { version: string } | null } | null = null, error: string | null = null
+    try { system = await client.call('GET', '/api/system/version') } catch (failure) { error = (failure as Error).message }
+    let api: { version: string, revision: string, api: number } | null = null
+    try { api = await client.call('GET', '/api/version') } catch {}
+    return { system, api, error }
+  })()
+}
+
+/** Whether a boardd's release is the CLI's: null when the boardd said nothing about what it is. */
+function differsFrom(release: { system: { version?: string, revision?: string } | null, api: { version: string, revision: string } | null }): boolean | null {
+  const mine = cliVersion()
+  const served = release.system?.version ? { version: release.system.version, revision: release.system.revision } : release.api ? { version: release.api.version, revision: release.api.revision } : null
+  if (!served) return null
+  const sameCommit = (a: string, b: string) => a === b || (a.length < b.length ? b.startsWith(a) : a.startsWith(b))
+  return served.version !== mine.version || (!!served.revision && !sameCommit(served.revision, mine.revision))
+}
+
 const version: Command = {
   name: 'version', noBoard: true,
   usage: ['version\t这个 boardlab 命令行的版本，和它连的 boardd 的版本（不一样或差了版本时说一声，有新版也说）'],
   async run({ client, out }) {
     const mine = cliVersion()
-    let boardd: { version?: string, revision?: string, newer?: boolean, latest?: { version: string } | null } | null = null, error: string | null = null
-    try { boardd = await client.call('GET', '/api/system/version') } catch (failure) { error = (failure as Error).message }
-    // The API version a boardd serves: a client and a boardd of different ones are upgraded to the same release.
-    let api: { version: string, revision: string, api: number } | null = null
-    try { api = await client.call('GET', '/api/version') } catch {}
-    // A CLI and a boardd that are not the same release: the version decides, and the same version with another
-    // revision is another build of it (an RC cut from the same commit). An agent on one machine with a boardd on
-    // another finds out here rather than from a command that behaves unlike its help. A boardd of an older release
-    // has no `/api/system/version` (the system module brings it): `/api/version` is the gateway's own answer, so the
-    // comparison falls back to it rather than going silent. Troy never reloads by release (`known boundary #12`'s
-    // remaining half); this command is what catches it from a terminal.
-    const served = boardd?.version ? { version: boardd.version, revision: boardd.revision } : api ? { version: api.version, revision: api.revision } : null
-    // A client install writes the short revision (`git rev-parse --short`), a boardd release the full one: the same
-    // commit in two spellings is one release, so one that is a prefix of the other is compared by prefix.
-    const sameCommit = (a: string, b: string) => a === b || (a.length < b.length ? b.startsWith(a) : a.startsWith(b))
-    const differs = !!served && (served.version !== mine.version || (!!served.revision && !sameCommit(served.revision, mine.revision)))
+    const release = await releaseOf(client)
+    const { system: boardd, api, error } = release
+    // A CLI and a boardd that are not the same release: an agent on one machine with a boardd on another finds out
+    // here rather than from a command that behaves unlike its help. Troy never reloads by release (known boundary
+    // #12's remaining half); this command is what catches it from a terminal.
+    const differs = differsFrom(release) === true
     out({ cli: mine, boardd, api, error, differs }, () => {
       console.log(`boardlab ${mine.version}（${mine.revision}）`)
       if (boardd?.version) console.log(`boardd   ${boardd.version}（${boardd.revision}）${boardd.newer && boardd.latest ? `，有新版 ${boardd.latest.version}：boardlab update` : ''}`)
@@ -195,8 +211,11 @@ const status: Command = {
   usage: ['status\t一眼看全：连的是哪台 boardd、你是谁、板子和锁、实验室是否在线、有没有新版'],
   async run({ client, holder, remote, out }) {
     const state = await client.state()
-    let v: { version?: string, revision?: string, newer?: boolean, latest?: { version: string } | null } | null = null
-    try { v = await client.call('GET', '/api/system/version') } catch {}
+    // What boardd says it is, compared as `boardlab version` compares it: one glance also says whether this CLI and
+    // the boardd are one release, which an RC being tried across two machines is exactly when it needs to know.
+    const release = await releaseOf(client)
+    const v = release.system
+    const differs = differsFrom(release)
     const real = state.boards.filter(board => !board.lab?.empty)
     const mine = real.filter(board => board.lease?.holder === holder)
     const busy = real.filter(board => board.lease && board.lease.holder !== holder)
@@ -207,8 +226,9 @@ const status: Command = {
     // What waits for a person: boardd's own list (`attention` in the state), boards and labs alike.
     const attention = state.attention ?? []
     const restored = state.restored ?? null
-    out({ boardd: client.transport.label, remote, you: holder, version: v, restored, boards: real.length, mine: mine.map(b => b.name), busy: busy.map(b => b.name), working: working.map(b => b.name), attention: attention.map(item => item.target), labs: state.labs }, () => {
-      console.log(`boardd   ${client.transport.label}${v?.version ? `  ${v.version}（${v.revision}）` : ''}${v?.newer && v.latest ? `  有新版 ${v.latest.version}：boardlab update` : ''}`)
+    out({ boardd: client.transport.label, remote, you: holder, version: v, api: release.api, differs, restored, boards: real.length, mine: mine.map(b => b.name), busy: busy.map(b => b.name), working: working.map(b => b.name), attention: attention.map(item => item.target), labs: state.labs }, () => {
+      const shown = v?.version ? { version: v.version, revision: v.revision } : release.api ? { version: release.api.version, revision: release.api.revision } : null
+      console.log(`boardd   ${client.transport.label}${shown ? `  ${shown.version}（${shown.revision}）` : ''}${v?.newer && v.latest ? `  有新版 ${v.latest.version}：boardlab update` : ''}${differs ? '  和这个命令行不是同一个版本（boardlab version 看怎么办）' : ''}`)
       if (restored) console.log(restoreText(restored))
       console.log(`你       ${holder}`)
       console.log(`板子     ${real.length} 块：空闲 ${idle}，你拿着 ${mine.length}，别人在用 ${busy.length}${working.length ? `，boardd 在忙 ${working.length}` : ''}${attention.length ? `，${attention.length} 块等人操作` : ''}`)

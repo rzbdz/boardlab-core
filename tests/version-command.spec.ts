@@ -90,3 +90,45 @@ describe('boardlab version', () => {
     expect(lines.join('\n')).toContain(`这个 CLI 用 API ${API_VERSION}`)
   })
 })
+
+describe('boardlab status', () => {
+  /** Run `status` against a boardd answering `answers`, with no boards: only its release line is under test. */
+  async function status(mine: { version: string, revision: string }, answers: { system?: unknown, api?: unknown }) {
+    presentRelease(() => mine)
+    const values: unknown[] = []
+    const lines: string[] = []
+    const client = {
+      transport: { label: 'ssh://boardlab@lab.example' },
+      state: async () => ({ boards: [], labs: [] }),
+      call: async (_method: string, path: string) => {
+        if (path === '/api/system/version' && answers.system !== undefined) return answers.system
+        if (path === '/api/version' && answers.api !== undefined) return answers.api
+        throw new Error(`connect ECONNREFUSED ${path}`)
+      },
+    }
+    const log = console.log
+    console.log = (line: string) => lines.push(line)
+    try {
+      await setupCommands.commands.find(item => item.name === 'status')!.run({ client, holder: 'user:a', remote: true, out: (value: unknown, text: () => void) => { values.push(value); text() } } as unknown as CommandContext)
+    } finally { console.log = log }
+    return { value: values[0] as Record<string, unknown>, lines }
+  }
+
+  it('says whether this CLI and the boardd are one release, as `version` does', async () => {
+    // An RC is tried on one machine against a boardd on another: a status line that prints both numbers but never
+    // compares them leaves the reader to do it. A short revision is the same commit as the whole one.
+    const same = await status({ version: '0.5.5rc1', revision: '4968792' }, { system: { version: '0.5.5rc1', revision: '49687920252692f2ed00ad2fa01f0c2ed4d6464d', newer: false, latest: null } })
+    expect(same.lines.join('\n')).toContain('0.5.5rc1（49687920252692f2ed00ad2fa01f0c2ed4d6464d）')
+    expect(same.lines.join('\n')).not.toContain('不是同一个版本')
+    expect(same.value.differs).toBe(false)
+    const other = await status({ version: '0.5.5rc1', revision: '4968792' }, { system: { version: '0.5.4', revision: '13fc973df434559e13209265c5feac9fdd69590d', newer: false, latest: null } })
+    expect(other.lines.join('\n')).toContain('不是同一个版本')
+    expect(other.value.differs).toBe(true)
+  })
+
+  it('falls back to the gateway\'s /api/version when the boardd has no system module', async () => {
+    const older = await status({ version: '0.5.5rc1', revision: '4968792' }, { api: { version: '0.5.2', revision: 'def5678', api: API_VERSION } })
+    expect(older.lines.join('\n')).toContain('0.5.2（def5678）')
+    expect(older.lines.join('\n')).toContain('不是同一个版本')
+  })
+})
