@@ -267,6 +267,20 @@ describe('the loader on its own', () => {
   })
 })
 
+describe('a module that edits which modules boardd loads', () => {
+  it('is told the ids its distribution brings, and an embedding lab without a catalog has none', () => {
+    // What a configuration with no `modules` means is boardd's rule (all of them), but which ids "all" is is the
+    // distribution's: a market's page cannot read it off the file, so the lab hands it over.
+    let seen: string[] | null = null
+    new BoardLab({ db: openDatabase(join(dir, 'catalog.sqlite')), catalog: ['system', 'local'] })
+      .use({ id: 'shepherd', title: '看门', setup: (_lab, ctx) => { seen = ctx.catalog; return {} } })
+    expect(seen).toEqual(['system', 'local'])
+    let none: string[] | null = null
+    labOf([]).use({ id: 'shepherd', title: '看门', setup: (_lab, ctx) => { none = ctx.catalog; return {} } })
+    expect(none).toEqual([])
+  })
+})
+
 describe('the registry of a lab', () => {
   it('hands back an undo for every extension point, so a caller with no context still leaves nothing behind', () => {
     const lab = labOf()

@@ -51,6 +51,8 @@ export interface BoardLabOptions extends KernelOptions {
   timing?: Record<string, unknown>
   /** Its own configuration file, for a module that changes which modules boardd loads (the market's page). */
   configFile?: string | null
+  /** The ids this distribution brings, for a module that edits which modules boardd loads (see PluginContext.catalog). */
+  catalog?: string[]
   /** Each module's settings, by id (what its catalog entry, or its market, was made with). */
   settings?: Record<string, Record<string, unknown>>
 }
@@ -99,6 +101,7 @@ export class BoardLab {
       stateDir: options.stateDir ?? '',
       registry: registryOf(this),
       configFile: options.configFile ?? null,
+      catalog: options.catalog ?? [],
       ...(options.release ? { release: options.release } : {}),
       ...(options.shipped ? { shipped: options.shipped } : {}),
       ...(options.timing ? { timing: options.timing } : {}),

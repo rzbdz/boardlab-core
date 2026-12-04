@@ -133,8 +133,10 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
     db, stateDir: options.stateDir, firmwareDir: options.firmwareDir, filesDir: join(options.stateDir, 'files'),
     bootTiming: config.timing.boot, consoleTiming: config.timing.console, modules, moduleMarkets: markets,
     settings: Object.fromEntries(fromMarkets.map(({ module, settings }) => [module.id, settings])),
-    // The file a module that changes which modules load (the market's page) has to edit: the one this boardd read.
+    // The file a module that changes which modules load (the market's page) has to edit: the one this boardd read, and
+    // the ids this distribution brings, so a file naming none is read as boardd reads it — all of them.
     configFile: config.source,
+    catalog: options.catalog.map(entry => entry.id),
     release: { version: options.version ?? 'dev', revision: options.revision ?? 'dev' },
     // The same files and timing the catalog entries are given, for a module from a market that has no entry to be told
     // them through.

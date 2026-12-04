@@ -37,6 +37,12 @@ export interface PluginContext {
    */
   readonly configFile: string | null
   /**
+   * The ids this distribution brings (its catalog). A module that edits which modules boardd loads reads them to know
+   * what a configuration naming no module means — boardd's own rule is that it means all of these — and to refuse a
+   * market's copy of one: boardd would not start with it selected. Empty when boardd runs without a catalog.
+   */
+  readonly catalog: string[]
+  /**
    * The release boardd serves: which boardlab this module runs in. A module that says where it raised something (a
    * card's footer, a report) names it, and one from a market has no catalog entry to be told through.
    */
@@ -131,6 +137,7 @@ class Context implements PluginContext {
 
   constructor(readonly id: string, readonly config: Record<string, unknown>, readonly stateDir: string, private readonly loader: Loader) {}
   get configFile(): string | null { return this.loader.options.configFile ?? null }
+  get catalog(): string[] { return this.loader.options.catalog ?? [] }
   get release(): { version: string, revision: string } { return this.loader.options.release ?? { version: 'dev', revision: 'dev' } }
   shipped(path: string): string | null { return this.loader.options.shipped?.(path) ?? null }
   get timing(): Record<string, unknown> { return this.loader.options.timing ?? {} }
@@ -231,6 +238,8 @@ export interface LoaderOptions {
   stateDir: string
   /** boardd's configuration file, for a module that changes which modules boardd loads. */
   configFile?: string | null
+  /** The ids this distribution brings, for a module that edits which modules boardd loads (see PluginContext.catalog). */
+  catalog?: string[]
   /** The release boardd serves (see PluginContext.release). */
   release?: { version: string, revision: string }
   /** A file shipped with the release (see PluginContext.shipped). */
