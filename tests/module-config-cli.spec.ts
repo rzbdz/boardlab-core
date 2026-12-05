@@ -22,12 +22,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.org', ...args], { cwd, encoding: 'utf8' }).trim()
 
 /** A market with the modules `ids` offers, cloned into `dir` the way `boardlab market add` leaves one. */
-async function withMarket(ids: Array<string | { id: string, inject?: string[], provide?: string[] }>, market = 'pub'): Promise<string> {
+async function withMarket(ids: Array<string | { id: string, requires?: string[], inject?: string[], provide?: string[] }>, market = 'pub'): Promise<string> {
   const source = join(dir, `market-${market}-src`)
   mkdirSync(source, { recursive: true })
   git(source, 'init', '-q', '-b', 'main')
   const named = ids.map(item => typeof item === 'string' ? { id: item } : item)
-  writeFileSync(join(source, 'market.json'), JSON.stringify({ modules: named.map(({ id, inject, provide }) => ({ id, title: id, ...(inject ? { inject } : {}), ...(provide ? { provide } : {}) })) }))
+  writeFileSync(join(source, 'market.json'), JSON.stringify({ modules: named.map(({ id, requires, inject, provide }) => ({ id, title: id, ...(requires ? { requires } : {}), ...(inject ? { inject } : {}), ...(provide ? { provide } : {}) })) }))
   for (const { id } of named) {
     mkdirSync(join(source, id), { recursive: true })
     writeFileSync(join(source, id, 'module.js'), `export default { id: ${JSON.stringify(id)}, title: ${JSON.stringify(id)}, setup: () => ({}) }\n`)
@@ -126,6 +126,20 @@ describe('boardlab module install and uninstall', () => {
     const twice = run(['install', 'nexus-images']).then(() => null, (error: Error) => error)
     expect((await twice)?.message).toMatch(/有几个市场都提供：.*pub.*vendor|有几个市场都提供：.*vendor.*pub/)
     expect(config()).toEqual({ modules: {} })
+  })
+
+  it('says when a module needs another module that is not installed, and who needs one being uninstalled', async () => {
+    // A module whose code says `requires: ['local']` says so in its manifest too (an install reads the manifest and
+    // never runs its code): installed alone, it would be written as if installed and only wait at the next start.
+    await withMarket([{ id: 'slot-driver', requires: ['local'] }, { id: 'local' }])
+    write({ modules: {} })
+    const alone = await run(['install', 'slot-driver'])
+    expect(alone.value.notes).toEqual([expect.stringMatching(/local/)])
+    expect(alone.lines.join('\n')).toMatch(/注意：它要的 local 还没有装上/)
+    await run(['install', 'local'])
+    const removed = await run(['uninstall', 'local'])
+    expect(removed.value.notes).toEqual([expect.stringMatching(/slot-driver/)])
+    expect(removed.lines.join('\n')).toMatch(/注意：slot-driver 要它这个模块/)
   })
 
   it('says what a module needs is still missing, and who would be left waiting by an uninstall', async () => {

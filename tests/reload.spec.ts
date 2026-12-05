@@ -31,10 +31,10 @@ describe('a boardd\'s reloader', () => {
     const boardd = await startBoardd({ stateDir: dir, catalog: [entry], modules: ['thing'], port: 0, uiDir: null })
     try {
       const asked: string[] = []
-      boardd.reload = why => { asked.push(why) }
+      boardd.reload = async why => { asked.push(why); return true }
       expect(boardd.lab.reloader).toBe(boardd.reload)
       // A module asks through the lab, which is the field a page's "apply" reads (GET /api/market's canReload).
-      boardd.lab.reloader!('a module was installed')
+      await expect(boardd.lab.reloader!('a module was installed')).resolves.toBe(true)
       expect(asked).toEqual(['a module was installed'])
       boardd.reload = undefined
       expect(boardd.lab.reloader).toBeUndefined()

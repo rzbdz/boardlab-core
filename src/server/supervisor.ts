@@ -62,8 +62,11 @@ export interface Requests { type: 'requests', lines: string[] }
 /**
  * A worker asking for a new one of the same release: what it did changed what a boardd loads (a module was installed
  * or taken out), and only a worker started after that has it. The next worker serves; this one finishes what it has.
+ * `id` is the asker's: the supervisor answers `ReloadDone` when the new worker serves, or with the reason it did not.
  */
-export interface Reload { type: 'reload', why?: string }
+export interface Reload { type: 'reload', why?: string, id?: number }
+/** The answer to `Reload`: whether a new worker of the same release is serving now, and why not when it is not. */
+export interface ReloadDone { type: 'reload-done', id: number, ok: boolean, error?: string }
 
 const isReady = (message: unknown): message is Ready => (message as Ready | undefined)?.type === 'ready'
 
@@ -260,12 +263,17 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
       } else if (type === 'stats') record.stats = message as Stats
       else if (type === 'requests') record.requests = [...record.requests, ...(message as Requests).lines].slice(-8)
       else if (type === 'reload' && worker === current && !updating && !stopping) {
-        // Same release, same CLI: a worker started now loads what the configuration says now.
-        console.log(`boardd: ${(message as Reload).why ?? 'the configuration changed'}; starting a new worker`)
+        // Same release, same CLI: a worker started now loads what the configuration says now. The asker is answered
+        // when the new worker serves — a page that said "applied" before that would be saying it about nothing.
+        const asked = message as Reload
+        console.log(`boardd: ${asked.why ?? 'the configuration changed'}; starting a new worker`)
         updating = true
         void replaceWith(exec, 'reload')
-          .then(() => console.log('boardd: the new worker serves; the old one finishes what it has'))
-          .catch(error => console.error(`boardd: could not reload: ${(error as Error).message}`))
+          .then(() => { console.log('boardd: the new worker serves; the old one finishes what it has'); if (asked.id !== undefined) worker.send({ type: 'reload-done', id: asked.id, ok: true } satisfies ReloadDone) })
+          .catch(error => {
+            console.error(`boardd: could not reload: ${(error as Error).message}`)
+            if (asked.id !== undefined) worker.send({ type: 'reload-done', id: asked.id, ok: false, error: (error as Error).message } satisfies ReloadDone)
+          })
           .finally(() => { updating = false; ensure() })
       }
       else if (isReady(message)) {

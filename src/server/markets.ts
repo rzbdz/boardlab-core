@@ -72,7 +72,10 @@ export async function importMarketModule(offered: MarketModule): Promise<Module>
   }
   // The id the manifest offers is the id it is configured by: a module that exports another one is not what was asked.
   if (module.id !== offered.id) throw new Error(`${offered.market}：${offered.id} 的模块说自己是 ${module.id}`)
-  return module
+  // What it needs, from its code, is what the lab loads it by — the manifest's copy is only what an install can read
+  // before the code runs, and a module that changed its `requires` without its manifest would otherwise wait forever.
+  const declared = offered.requires ?? []
+  return { ...module, requires: [...new Set([...(module.requires ?? []), ...declared])] }
 }
 
 /**
@@ -100,6 +103,10 @@ export async function marketModules(stateDir: string, selection: Record<string, 
     if (builtIn.includes(id)) throw new Error(`模块 ${id} 随 boardlab 提供，不能从市场再装一个（${list.map(item => item.offered.market).join('、')}）`)
     if (list.length > 1) throw new Error(`模块 ${id} 有几个市场都提供：${list.map(item => item.offered.market).join('、')}（只留一个市场）`)
     const { offered, settings } = list[0]!
+    // A manifest that names a dependency its selection does not have would make boardd's load order incomplete: said
+    // for that module, which then waits (a market is the owner's choice, and the page says why it is not running).
+    const missing = offered.requires.filter(other => !(other in selection))
+    if (missing.length) { failed.push({ id, problem: `${offered.market}/${id}：要 ${missing.join('、')} 先装上，配置里没有` }); continue }
     // One market module that cannot be imported is that module's failure, not boardd's: a market is the machine
     // owner's own choice, and the rest of the lab — and the page that says what is wrong with it — has to come up.
     try { loaded.push({ module: await importMarketModule(offered), settings }) }

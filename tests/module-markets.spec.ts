@@ -148,6 +148,27 @@ describe('a module from a market', () => {
     expect(lab.api.list().some(item => item.path === '/api/probe')).toBe(false)
   })
 
+  it('loads a module by what it requires, and a dependency its configuration does not select is said, not waited on', async () => {
+    // A module's code is the truth about what it needs; the manifest is what an install can read before the code runs.
+    // The base module declares nothing, the probe's manifest says it needs it: loaded alone, the probe is a problem
+    // boardd can name now, and loaded beside it, the base is in the lab before the probe.
+    const source = marketRepo('requires', [
+      { id: 'base', source: 'export default { id: "base", title: "base", provide: ["base"], setup(lab) { lab.api.addOne("base", { method: "GET", path: "/api/base", about: "b", handle: () => ({}) }); return {} } }' },
+      { id: 'probe', manifest: { requires: ['base'] }, source: 'export default { id: "probe", title: "probe", requires: ["base"], setup: () => ({}) }' },
+    ])
+    const state = join(root, 'state-requires')
+    const synced = await syncMarket(state, 'demo', { url: source })
+    writeFileSync(marketsFile(state), JSON.stringify({ markets: [{ id: 'demo', url: source, branch: null, commit: synced.commit }] }))
+    const alone = await marketModules(state, { probe: {} }, [], SDK)
+    expect(alone.loaded).toEqual([])
+    expect(alone.failed).toEqual([{ id: 'probe', problem: expect.stringMatching(/要 base 先装上/) }])
+    // Both selected: the lab's own order puts the dependency first, and both run.
+    const both = await marketModules(state, { base: {}, probe: {} }, [], SDK)
+    expect(both.failed).toEqual([])
+    const lab = new BoardLab({ db: openDatabase(join(state, 'both.sqlite')), modules: both.loaded.map(({ module }) => module), moduleMarkets: marketsOf(state) })
+    expect(lab.state('user:a').plugins).toContainEqual(expect.objectContaining({ id: 'probe', status: 'active' }))
+  })
+
   it('takes a module exported by name, for a file that also exports what the module is made of', async () => {
     const source = marketRepo('named', [{ id: 'probe', source: `
       export function helper() { return 1 }

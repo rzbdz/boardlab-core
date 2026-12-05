@@ -123,7 +123,7 @@ const serve: Command = {
       const worker = superviseWorker(boardd, { version, revision, requests, wanted: supervisor.workerExecArgv(process.arch, process.env, []), cancel: (target, by) => boardd.lab.cancel(target, by), ...(cap > 0 ? { drainCapMs: cap } : {}) })
       // A module installed or taken out changes what the next worker loads: whoever asks for a reload gets a message
       // when the new worker serves, so a page reloads once rather than when it happens to read the state next.
-      boardd.reload = why => { worker.reload(why) }
+      boardd.reload = why => worker.reload(why)
       // A run another worker still does (one an upgrade left going) is cancelled by that worker: it is the only
       // process that can stop what it started, and it follows the run to its end there.
       boardd.cancelElsewhere = (run, by, pid) => worker.cancelElsewhere(run, by, pid)

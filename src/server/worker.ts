@@ -4,7 +4,7 @@
  */
 import cluster from 'node:cluster'
 import type { Socket } from 'node:net'
-import type { CancelAt, CancelElsewhere, CancelElsewhereDone, Handed, Reload, Requests, Stats, Took } from './supervisor.ts'
+import type { CancelAt, CancelElsewhere, CancelElsewhereDone, Handed, Reload, ReloadDone, Requests, Stats, Took } from './supervisor.ts'
 
 export interface Supervised {
   lab: { stop(): void, kernel: { busy: Map<string, unknown> } }
@@ -93,8 +93,27 @@ export function superviseWorker(boardd: Supervised, options: WorkerOptions) {
   channel.on('disconnect', drain)
   const missing = options.wanted.filter(flag => !process.execArgv.includes(flag))
   send({ type: 'ready', version: options.version, revision: options.revision, handed: true, ...(missing.length ? { execArgv: missing } : {}) })
-  /** Ask the supervisor for a worker started now (a module was installed or taken out): it serves, and this one drains. */
-  const reload = (why: string) => send({ type: 'reload', why } satisfies Reload)
+  /**
+   * Ask the supervisor for a worker started now (a module was installed or taken out): it answers once that one serves
+   * — true — or with why it could not. A supervisor from before this answer (protocol 2 had none) never replies, so
+   * the caller is answered as it used to be: the request was sent.
+   */
+  let reloads = 0
+  const reload = (why: string): Promise<boolean> => new Promise(resolve => {
+    const id = ++reloads
+    const done = (message: unknown) => {
+      const answer = message as ReloadDone | undefined
+      if (answer?.type !== 'reload-done' || answer.id !== id) return
+      channel.off('message', done)
+      if (!answer.ok && answer.error) console.error(`boardd: the reload did not take: ${answer.error}`)
+      resolve(answer.ok)
+    }
+    channel.on('message', done)
+    send({ type: 'reload', why, id } satisfies Reload)
+    // An older supervisor (protocol 2 before this answer) starts the worker all the same and says nothing: it is not a
+    // failure, and the page is told what it always was.
+    setTimeout(() => { channel.off('message', done); resolve(true) }, 100_000).unref?.()
+  })
   /** The supervisor telling a worker to cancel a run of another one: asked of the process running it; false when none. */
   const cancelElsewhere = (target: string, holder: string, pid: number): Promise<boolean> => new Promise(resolve => {
     const done = (message: unknown) => {

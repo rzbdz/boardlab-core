@@ -31,6 +31,12 @@ export interface MarketModule {
   title: string
   about: string
   tags: string[]
+  /**
+   * Modules that must be loaded before it, by id. A module's own code says which those are (`requires`); the manifest
+   * says it too, because an install reads the manifest and never runs a module's code — one whose dependency is not
+   * selected would be written into the configuration as if installed, and only find out at the next start.
+   */
+  requires: string[]
   /** Services it needs before it runs. */
   inject: string[]
   /** Services it offers. */
@@ -144,7 +150,8 @@ export function readMarket(id: string, dir: string): { modules: MarketModule[], 
     const docs = docsOf(dir, moduleId, item.docs, entry, problems)
     modules.push({
       id: moduleId, title: text(item.title) ?? moduleId, about: text(item.about) ?? '', tags: words(item.tags),
-      inject: words(item.inject), provide: words(item.provide), version: text(item.version), was: words(item.was), market: id, entry, ui, uiDir, cli, docs, digest: digestOf(entry),
+      requires: words(item.requires).filter(name => name !== moduleId), inject: words(item.inject), provide: words(item.provide),
+      version: text(item.version), was: words(item.was), market: id, entry, ui, uiDir, cli, docs, digest: digestOf(entry),
     })
   }
   return { modules, problems }

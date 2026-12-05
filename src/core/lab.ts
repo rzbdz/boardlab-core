@@ -80,10 +80,11 @@ export class BoardLab {
   readonly loader: Loader
   /**
    * Set by boardd when it runs under a supervisor: asks for a new process that loads what the configuration says now
-   * (a module installed or taken out). Undefined when there is none — a boardd on its own restarts when its operator
-   * says, and a module that needs one has to say so rather than pretend.
+   * (a module installed or taken out), and answers when that process serves — true — or that it did not. Undefined
+   * when there is none: a boardd on its own restarts when its operator says, and a module that needs one has to say so
+   * rather than pretend.
    */
-  reloader?: (why: string) => void
+  reloader?: (why: string) => Promise<boolean>
   /**
    * Set by boardd when it runs under a supervisor: relay a cancel for `target` to the worker still running it (one an
    * upgrade left beside this one), and say whether one took it. Undefined on a boardd on its own.

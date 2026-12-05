@@ -59,8 +59,12 @@ export interface Boardd {
   closeIdle(): void
   endEvents(): void
   close(): Promise<void>
-  /** Asks for a process that loads what the configuration says now; the CLI wires it under a supervisor. */
-  reload?: (why: string) => void
+  /**
+   * Asks for a process that loads what the configuration says now, and answers when that one serves: the CLI wires it
+   * under a supervisor, and modules read it as `lab.reloader`. Absent on a boardd with no supervisor, so nothing claims
+   * a reload that will not come.
+   */
+  reload?: (why: string) => Promise<boolean>
   /** Tells the worker that still runs `run` (pid `pid`) to cancel it; the CLI wires it under a supervisor. */
   cancelElsewhere?: (run: string, by: string, pid: number) => Promise<boolean>
 }
@@ -160,7 +164,7 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
     lab, port: address && typeof address === 'object' ? address.port : port, uiDir, config, hosts: ['127.0.0.1', ...(options.hosts ?? [])],
     accept: server.accept, connections: server.connections, stopListening: server.stopListening, closeIdle: server.closeIdle, endEvents: server.endEvents,
     get reload() { return lab.reloader },
-    set reload(reload: ((why: string) => void) | undefined) { lab.reloader = reload },
+    set reload(reload: ((why: string) => Promise<boolean>) | undefined) { lab.reloader = reload },
     async close() {
       lab.stop()
       // Viewers are told boardd is restarting rather than seeing their streams cut; the events go out before the sockets.

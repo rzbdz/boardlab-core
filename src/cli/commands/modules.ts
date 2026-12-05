@@ -55,14 +55,14 @@ function writeConfig(path: string, config: Record<string, unknown>) {
 }
 
 /** What a module asks for and offers, by id. */
-type Description = { inject: string[], provide: string[] }
-type PluginInfo = { id: string, inject: string[], provide: string[] }
+type Description = { requires: string[], inject: string[], provide: string[] }
+type PluginInfo = { id: string, requires?: string[], inject: string[], provide: string[] }
 
 /** What the markets' manifests and a running boardd's report each say about `inject`/`provide`. */
 function descriptions(markets: ModuleMarket[], plugins: PluginInfo[]): Map<string, Description> {
   const map = new Map<string, Description>()
-  for (const module of markets.flatMap(market => market.modules)) map.set(module.id, { inject: module.inject, provide: module.provide })
-  for (const plugin of plugins) map.set(plugin.id, { inject: plugin.inject, provide: plugin.provide })
+  for (const module of markets.flatMap(market => market.modules)) map.set(module.id, { requires: module.requires, inject: module.inject, provide: module.provide })
+  for (const plugin of plugins) map.set(plugin.id, { requires: plugin.requires ?? [], inject: plugin.inject, provide: plugin.provide })
   return map
 }
 
@@ -250,16 +250,20 @@ const commands: Command[] = [
         const notes: string[] = []
         if (action === 'install') {
           modules[id] = {}
-          // What it takes has to be loaded too: say what is still missing instead of letting boardd start it pending.
+          // What it takes has to be loaded too — modules by id (`requires`, the manifest's copy of what its code says)
+          // and services by name (`inject`) — so say what is still missing rather than let boardd start it pending.
           const have = answered(modules, known)
-          const missing = (known.get(id)?.inject ?? []).filter(name => !have.has(name))
-          if (missing.length) notes.push(`它要的 ${missing.join('、')} 还没有模块提供：启动后它会等着或起不来`)
+          const missing = [...(known.get(id)?.requires ?? []).filter(other => !(other in modules)), ...(known.get(id)?.inject ?? []).filter(name => !have.has(name))]
+          if (missing.length) notes.push(`它要的 ${missing.join('、')} 还没有装上：启动后它会等着或起不来`)
         } else {
           delete modules[id]
           // Whoever took the service this module answered will be left waiting: say who, before they find out at start.
           const gone = provides(id, known)
-          const waiting = Object.keys(modules).filter(other => (known.get(other)?.inject ?? []).some(name => gone.has(name)))
+          const waiting = Object.keys(modules).filter(other => other !== id && (known.get(other)?.inject ?? []).some(name => gone.has(name)))
+          // A module that names it among `requires` waits for the module itself, whether or not it takes a service.
+          const needing = Object.keys(modules).filter(other => other !== id && (known.get(other)?.requires ?? []).includes(id))
           if (waiting.length) notes.push(`${waiting.join('、')} 要它提供的服务：卸掉后那几个会等着或起不来`)
+          if (needing.length) notes.push(`${needing.join('、')} 要它这个模块：卸掉后那几个会等着或起不来`)
         }
         writeConfig(path, { ...config, modules })
         const note = notes.length ? `。注意：${notes.join('；')}` : ''

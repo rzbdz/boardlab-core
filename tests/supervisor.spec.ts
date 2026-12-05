@@ -70,7 +70,7 @@ describe('a supervised worker', () => {
       stopListening: () => {}, closeIdle: () => {}, endEvents: () => { state.ended = true },
       close: async () => { state.closed = true },
     }
-    const channel = { on: (event: string, fn: (...args: unknown[]) => void) => { handlers.set(event, fn); return channel }, send: (message: Record<string, unknown>) => { sent.push(message); return true }, exit: (code: number) => { exits.push(code) } }
+    const channel = { on: (event: string, fn: (...args: unknown[]) => void) => { handlers.set(event, fn); return channel }, off: (event: string) => { handlers.delete(event); return channel }, send: (message: Record<string, unknown>) => { sent.push(message); return true }, exit: (code: number) => { exits.push(code) } }
     return { sent, exits, handlers, state, boardd, channel }
   }
 
@@ -123,14 +123,23 @@ describe('a supervised worker', () => {
     expect(() => other.handlers.get('message')!({ type: 'cancel-at', target: 'b1', by: 'claude:s1' })).not.toThrow()
   })
 
-  it('asks the supervisor for a worker started now when what it loads changed, and says why', () => {
-    const { sent, handlers, boardd, channel } = fake()
-    const worker = superviseWorker(boardd as never, { version: '1', revision: 'r', requests: [], wanted: [], channel: channel as never })
-    // The market's page installed a module: this worker's configuration is out of date, and only one started now has it.
-    worker.reload('a module was installed')
-    expect(sent.at(-1)).toEqual({ type: 'reload', why: 'a module was installed' })
-    // It is a request, not a drain: this worker keeps serving until the supervisor hands over.
-    expect(sent.some(message => message.type === 'drain')).toBe(false)
-    expect(handlers.size).toBeGreaterThan(0)
+  it('asks the supervisor for a worker started now when what it loads changed, and says why', async () => {
+    vi.useFakeTimers()
+    try {
+      const { sent, handlers, boardd, channel } = fake()
+      const worker = superviseWorker(boardd as never, { version: '1', revision: 'r', requests: [], wanted: [], channel: channel as never })
+      // The market's page installed a module: this worker's configuration is out of date, and only one started now has
+      // it. The asker is answered when that one serves, not when the request is sent.
+      const asked = worker.reload('a module was installed')
+      expect(sent.at(-1)).toMatchObject({ type: 'reload', why: 'a module was installed' })
+      expect(sent.some(message => message.type === 'drain')).toBe(false)
+      const id = (sent.at(-1) as { id: number }).id
+      handlers.get('message')!({ type: 'reload-done', id, ok: true })
+      await expect(asked).resolves.toBe(true)
+      // A reload that could not start its worker is answered as one: the page must not say it took effect.
+      const failed = worker.reload('again')
+      handlers.get('message')!({ type: 'reload-done', id: (sent.at(-1) as { id: number }).id, ok: false, error: 'the new worker exited before it was ready' })
+      await expect(failed).resolves.toBe(false)
+    } finally { vi.useRealTimers() }
   })
 })

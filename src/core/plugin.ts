@@ -247,7 +247,7 @@ export interface LoaderOptions {
   /** boardd's timing settings (see PluginContext.timing). */
   timing?: Record<string, unknown>
   /** How boardd asks for a process that loads what its configuration says now (see BoardLab.reloader). */
-  reloader?: (why: string) => void
+  reloader?: (why: string) => Promise<boolean>
   registry: Registry
   /** Where a module's own log lines go. */
   log?: (id: string, line: string) => void
