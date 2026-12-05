@@ -53,22 +53,18 @@ export function marketsOf(stateDir: string): ModuleMarket[] {
 const isModule = (value: unknown): value is Module => !!value && typeof value === 'object' && typeof (value as Module).setup === 'function' && typeof (value as Module).id === 'string'
 
 /**
- * Import a market module's entry file and hand back the module it exports.
- *
- * An entry exports a module object — as its default export, or as a named `module` (a file that also exports what its
- * module is built from has a name for it) — or a function that makes one, called with no arguments. A module built by a
- * function is the same module either way; the function is what a file that takes its settings or its dependencies as
- * arguments can offer without them.
+ * Import a market module's entry file and hand back the module it exports: its default export, a module object or a
+ * function that makes one, called with no arguments. A file that also exports what its module is built from (types,
+ * helpers, another named factory) still exports one module, as `default` — how a module is read is one way, not several.
  */
 export async function importMarketModule(offered: MarketModule): Promise<Module> {
   const loaded = await import(pathToFileURL(offered.entry).href) as Record<string, unknown>
-  // Which export is the module: `default`, `module`, or the one named after the module (`nexus-images` is exported as
-  // `nexusImages` by a file that also exports the parts it is made from). Only those: a random export is never called.
-  const camel = offered.id.replace(/[-.]([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())
-  const exported = loaded.default ?? loaded.module ?? loaded[offered.id] ?? loaded[camel]
+  // A module's entry is its default export, and nothing else: one file, one export. A file that also exports the parts
+  // it is made from (a market's own types and helpers) is read the same way, and a default that is a function is called.
+  const exported = loaded.default
   const module = (typeof exported === 'function' ? (exported as () => unknown)() : exported) as unknown
   if (!isModule(module)) {
-    throw new Error(`${offered.market}：${offered.id} 的 ${offered.entry} 没有导出一个模块（默认导出、或叫 module 的导出，或一个返回它的函数；要是 { id, title, setup }）`)
+    throw new Error(`${offered.market}：${offered.id} 的 ${offered.entry} 没有默认导出一个模块（要是 { id, title, setup }，或一个返回它的函数）`)
   }
   // The id the manifest offers is the id it is configured by: a module that exports another one is not what was asked.
   if (module.id !== offered.id) throw new Error(`${offered.market}：${offered.id} 的模块说自己是 ${module.id}`)

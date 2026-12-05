@@ -30,7 +30,7 @@ async function withMarket(ids: Array<string | { id: string, requires?: string[],
   writeFileSync(join(source, 'market.json'), JSON.stringify({ modules: named.map(({ id, requires, inject, provide }) => ({ id, title: id, ...(requires ? { requires } : {}), ...(inject ? { inject } : {}), ...(provide ? { provide } : {}) })) }))
   for (const { id } of named) {
     mkdirSync(join(source, id), { recursive: true })
-    writeFileSync(join(source, id, 'module.js'), `export default { id: ${JSON.stringify(id)}, title: ${JSON.stringify(id)}, setup: () => ({}) }\n`)
+    writeFileSync(join(source, id, 'index.js'), `export default { id: ${JSON.stringify(id)}, title: ${JSON.stringify(id)}, setup: () => ({}) }\n`)
   }
   git(source, 'add', '-A'); git(source, 'commit', '-q', '-m', 'market')
   const synced = await syncMarket(dir, market, { url: source })

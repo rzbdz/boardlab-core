@@ -36,7 +36,7 @@ function marketRepo(name: string, modules: Array<{ id: string, manifest?: Record
   writeFileSync(join(dir, 'market.json'), JSON.stringify({ modules: modules.map(({ id, manifest }) => ({ id, title: id, ...manifest })) }))
   for (const { id, source } of modules) {
     mkdirSync(join(dir, id), { recursive: true })
-    writeFileSync(join(dir, id, 'module.js'), source ?? `
+    writeFileSync(join(dir, id, 'index.js'), source ?? `
       export default {
         id: ${JSON.stringify(id)}, title: ${JSON.stringify(id)},
         setup(lab, ctx) { lab.api.addOne(${JSON.stringify(id)}, { method: 'GET', path: '/api/${id}', about: ${JSON.stringify(id)}, handle: () => ({ from: ${JSON.stringify(id)} }) }); return {} },
@@ -55,7 +55,7 @@ describe('a market manifest', () => {
     expect(problems).toEqual([])
     expect(modules).toHaveLength(1)
     expect(modules[0]).toMatchObject({ id: 'probe', title: 'probe', about: '一个探针', tags: ['test'], inject: ['base'], provide: ['probe-api'], market: 'manifest' })
-    expect(modules[0]!.digest).toBe(digestOf(join(dir, 'probe/module.js')))
+    expect(modules[0]!.digest).toBe(digestOf(join(dir, 'probe/index.js')))
   })
 
   it('names the commands a module brings, and says when its cli file is not there', () => {
@@ -125,7 +125,7 @@ describe('a market on this machine', () => {
     const state = join(root, 'state-updated')
     const first = await syncMarket(state, 'demo', { url: source })
     const before = readMarket('demo', first.dir).modules[0]!.digest
-    writeFileSync(join(source, 'probe/module.js'), 'export default { id: "probe", title: "probe", setup: () => ({}) }\n')
+    writeFileSync(join(source, 'probe/index.js'), 'export default { id: "probe", title: "probe", setup: () => ({}) }\n')
     git(source, 'add', '-A'); git(source, 'commit', '-q', '-m', 'change')
     const second = await syncMarket(state, 'demo', { url: source })
     expect(second.commit).not.toBe(first.commit)
@@ -169,10 +169,11 @@ describe('a module from a market', () => {
     expect(lab.state('user:a').plugins).toContainEqual(expect.objectContaining({ id: 'probe', status: 'active' }))
   })
 
-  it('takes a module exported by name, for a file that also exports what the module is made of', async () => {
+  it('takes a module whose entry also exports what it is made of, by its default export', async () => {
+    // A module's entry is its default export and nothing else: a helper beside it is not a second way to be read.
     const source = marketRepo('named', [{ id: 'probe', source: `
       export function helper() { return 1 }
-      export const module = { id: 'probe', title: 'probe', setup: () => ({ made: helper() }) }
+      export default { id: 'probe', title: 'probe', setup: () => ({ made: helper() }) }
     ` }])
     const state = join(root, 'state-named')
     const synced = await syncMarket(state, 'demo', { url: source })
@@ -181,14 +182,12 @@ describe('a module from a market', () => {
     expect((selected[0]!.module.setup({} as never, {} as never) as { made: number }).made).toBe(1)
   })
 
-  it('takes a module made by a function the entry exports, as a module object may be exported', async () => {
-    // A file that also exports what its module is built from offers the module as a factory: the module a market offers
-    // is the one that factory makes with no arguments.
-    // The export is named after the module (`some-module` -> `someModule`): a file that also exports helpers offers
-    // exactly one thing as its module.
+  it('takes a module made by a function the entry exports as its default', async () => {
+    // A file that also exports what its module is built from offers the module as a factory named `default`: the module
+    // a market offers is the one that factory makes with no arguments.
     const source = marketRepo('factory', [{ id: 'some-module', source: `
       export const helper = () => 1
-      export function someModule() { return { id: 'some-module', title: 'some-module', setup: () => ({ made: helper() }) } }
+      export default function someModule() { return { id: 'some-module', title: 'some-module', setup: () => ({ made: helper() }) } }
     ` }])
     const state = join(root, 'state-factory')
     const synced = await syncMarket(state, 'demo', { url: source })
@@ -201,7 +200,7 @@ describe('a module from a market', () => {
   it('refuses a module whose id is not the one the manifest offered, and one a market offers twice', async () => {    const wrong = join(root, 'wrong-src')
     mkdirSync(join(wrong, 'asked'), { recursive: true })
     writeFileSync(join(wrong, 'market.json'), JSON.stringify({ modules: [{ id: 'asked' }] }))
-    writeFileSync(join(wrong, 'asked/module.js'), 'export default { id: "other", title: "other", setup: () => ({}) }\n')
+    writeFileSync(join(wrong, 'asked/index.js'), 'export default { id: "other", title: "other", setup: () => ({}) }\n')
     await expect(importMarketModule(readMarket('wrong', wrong).modules[0]!)).rejects.toThrow(/说自己是 other/)
 
     const state = join(root, 'state-twice')
@@ -279,7 +278,7 @@ describe('a module from a market', () => {
       'const loaded = await import(pathToFileURL(process.env.ENTRY).href)',
       'console.log(JSON.stringify(loaded.default.setup()))',
     ].join('\n'))
-    const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', script], { env: { ...process.env, SDK, ENTRY: join(synced.dir, 'probe/module.js') }, encoding: 'utf8' })
+    const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', script], { env: { ...process.env, SDK, ENTRY: join(synced.dir, 'probe/index.js') }, encoding: 'utf8' })
     expect(JSON.parse(out.trim().split('\n').at(-1)!)).toEqual({ caught: true, sdk: 1, text: 'ok' })
   })
 
@@ -324,8 +323,8 @@ describe('a market cannot reach past its own page part', () => {
   const withUi = (ui: string) => {
     const dir = join(root, `ui-${Math.random().toString(36).slice(2, 8)}-src`)
     mkdirSync(join(dir, 'probe'), { recursive: true })
-    writeFileSync(join(dir, 'market.json'), JSON.stringify({ modules: [{ id: 'probe', title: 'p', entry: 'probe/module.js', ui }] }))
-    writeFileSync(join(dir, 'probe/module.js'), 'export default { id: "probe", title: "p", setup: () => ({}) }')
+    writeFileSync(join(dir, 'market.json'), JSON.stringify({ modules: [{ id: 'probe', title: 'p', entry: 'probe/index.js', ui }] }))
+    writeFileSync(join(dir, 'probe/index.js'), 'export default { id: "probe", title: "p", setup: () => ({}) }')
     // The part itself, when the manifest names one under the module's own directory: it is committed with the market.
     if (ui.startsWith('probe/') && !ui.includes('..')) writeFileSync(join(dir, ui), 'export const ui = { views: () => [] }')
     git(dir, 'init', '-q', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'market')
@@ -405,7 +404,7 @@ describe('a market brings its help pages', () => {
     mkdirSync(join(dir, 'pages'), { recursive: true })
     writeFileSync(join(dir, 'pages/intro.md'), 'no heading\n')
     writeFileSync(join(dir, 'pages/notes.txt'), 'not a page')
-    writeFileSync(join(dir, 'market.json'), JSON.stringify({ modules: [{ id: 'probe', entry: 'probe/module.js', docs: 'pages' }] }))
+    writeFileSync(join(dir, 'market.json'), JSON.stringify({ modules: [{ id: 'probe', entry: 'probe/index.js', docs: 'pages' }] }))
     git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'pages')
     expect(readMarket('no-docs', dir).modules[0]!.docs).toEqual([{ name: 'probe/intro', title: 'intro', file: join(dir, 'pages/intro.md') }])
   })

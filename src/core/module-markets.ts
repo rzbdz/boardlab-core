@@ -10,11 +10,12 @@
  *   market.json
  *   { "modules": [
  *       { "id": "images", "title": "镜像", "tags": ["images", "market"],
- *         "entry": "images/module.js", "ui": "images/ui.js", "inject": [], "provide": [] } ] }
+ *         "ui": "images/ui.js", "inject": [], "provide": [] } ] }
  *
- * `entry` defaults to `<id>/module.js`, then `<id>/index.js`; `ui` is optional, and is what a page imports to render the
- * module's part of it (`{ module, views }`, see `ui/contract.ts`). A `ui` file is a browser module as it is: a market
- * that writes one in TypeScript builds it before it pushes. `cli` names the module's own `boardlab` commands, and `docs`
+ * A module is one entry file, `<id>/index.ts` (or `index.js`; Node 24 runs TypeScript directly), and its module object is
+ * that file's default export — `entry` in the manifest may name another file, but the convention is one name. `ui` is
+ * optional, and is what a page imports to render the module's part of it (`{ module, views }`, see `ui/contract.ts`). A
+ * `ui` file is a browser module as it is: a market that writes one in TypeScript builds it before it pushes. `cli` names the module's own `boardlab` commands, and `docs`
  * a directory of help pages (`<module>/<name>`, see `View.help`), which defaults to `docs/` beside the entry.
  *
  * Nothing here runs code: an entry is only checked to be there, and `digestOf` hashes it, so a market update shows which
@@ -94,9 +95,9 @@ const words = (value: unknown) => Array.isArray(value) ? value.filter((item): it
 
 export const digestOf = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
-/** Where an entry file is for a module whose manifest names none: `<id>/module.js`, else `<id>/index.js`. */
+/** A module's entry file, by the one name every module has: `<id>/index.js` (or `index.ts`, which Node 24 runs). */
 function entryFor(dir: string, id: string): string | null {
-  for (const name of ['module.js', 'module.mjs', 'index.js', 'index.mjs']) {
+  for (const name of ['index.ts', 'index.js', 'index.mjs']) {
     const path = join(dir, id, name)
     if (existsSync(path)) return path
   }
@@ -105,7 +106,9 @@ function entryFor(dir: string, id: string): string | null {
 
 /**
  * What the copy of a market at `dir` offers, read without running any of it. An entry named in the manifest must exist:
- * a market that names a file it does not carry is a problem, not a module that fails later.
+ * a market that names a file it does not carry is a problem, not a module that fails later. A module's entry is its
+ * `index.ts` (the manifest may leave `entry` out) and its module object is that file's default export — one file, one
+ * export, so reading a market means reading one file per module.
  */
 export function readMarket(id: string, dir: string): { modules: MarketModule[], problems: string[] } {
   const problems: string[] = []
