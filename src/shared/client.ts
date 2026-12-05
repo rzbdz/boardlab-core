@@ -187,6 +187,12 @@ export class BoardsClient {
   followMs = 2000
   /** How long a run followed by its id may go without a new progress line before following it gives up (the run goes on). */
   followQuietMs = 2 * 3_600_000
+  /**
+   * Lock tokens this caller holds, keyed `${holder} ${board}`, sent with a command boardd is asked to run for it
+   * (`POST /api/cli`): that CLI runs on the boardd's machine, where the caller's own lock store is not, and a command
+   * that acts on a board (a debugger's restart, a send) must prove the lock it holds.
+   */
+  lockTokens: Record<string, string> = {}
   constructor(target: string | Transport = socketPathFor(defaultStateDir()), readonly holder?: string) {
     this.transport = typeof target === 'string' ? unixTransport(target) : target
   }
@@ -294,7 +300,7 @@ export class BoardsClient {
   /** A command run by boardd's own CLI for this holder (for commands this client does not know). */
   async proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void) {
     const id = this.runId()
-    try { return await this.streamCommand('/api/cli', { args, json }, onOutput, { 'x-boards-run': id }) }
+    try { return await this.streamCommand('/api/cli', { args, json, ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id }) }
     catch (error) {
       if (!droppedError(error)) throw error
       // The command's first run (a flash, a boot) has this id; one that started none is not followed.

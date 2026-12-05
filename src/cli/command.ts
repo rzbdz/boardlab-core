@@ -60,6 +60,12 @@ export { parseDuration } from '../shared/duration.ts'
 
 /** Lock tokens this user's CLI obtained, so later commands of the same holder can prove the lock. */
 export class TokenStore {
+  /**
+   * The caller's own tokens, arriving with a command boardd runs for it (`BOARDS_LOCK_TOKENS`): that CLI has its own
+   * state directory on another machine, where the caller's `boardlab lock` never wrote. Read before the file, never
+   * written to it — another process's secrets do not become this machine's.
+   */
+  private arrived: Record<string, string> = {}
   constructor(private readonly file: string) {}
   private read(): Record<string, string> { try { return JSON.parse(readFileSync(this.file, 'utf8')) } catch { return {} } }
   private write(data: Record<string, string>) {
@@ -67,11 +73,17 @@ export class TokenStore {
     writeFileSync(this.file, JSON.stringify(data, null, 2), { mode: 0o600 })
     chmodSync(this.file, 0o600)
   }
-  get(holder: string, board: string) { return this.read()[`${holder} ${board}`] ?? null }
+  get(holder: string, board: string) { return this.arrived[`${holder} ${board}`] ?? this.read()[`${holder} ${board}`] ?? null }
   set(holder: string, board: string, token: string | null) {
     const data = this.read()
     if (token) data[`${holder} ${board}`] = token; else delete data[`${holder} ${board}`]
     this.write(data)
+  }
+  /** Adopt tokens a caller's own CLI forwarded (their holder in the key), for this process only. */
+  adopt(tokens: Record<string, string>) { this.arrived = { ...tokens } }
+  /** What one holder may prove here, keyed `${holder} ${board}` — what is sent with a command boardd runs for them. */
+  of(holder: string) {
+    return Object.fromEntries(Object.entries(this.read()).filter(([key]) => key.startsWith(`${holder} `)))
   }
 }
 

@@ -2737,6 +2737,28 @@ describe('commands older clients do not know', () => {
     } finally { await running.close() }
   })
 
+  it('carries the caller\'s own lock tokens to the command, and no one else\'s', async () => {
+    // The CLI boardd runs has boardd's state directory, where the caller's own `boardlab lock` never wrote: a command
+    // that acts on the board (a debugger's restart) could not prove the lock it holds. The caller's tokens go with the
+    // command; another holder's entries in the same map do not.
+    const svc = service()
+    const cli = join(dir, 'tokens-cli.mjs')
+    writeFileSync(cli, "console.log(JSON.stringify({ tokens: process.env.BOARDS_LOCK_TOKENS ?? null, other: process.env.BOARDS_TOKEN ?? null }))\n")
+    const running = await serve(svc, { port: 41000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'tokens.sock'), uiDir: null, cli, stateDir: dir })
+    try {
+      const client = new BoardsClient(join(dir, 'tokens.sock'), 'claude:old-cli')
+      client.lockTokens = { 'claude:old-cli com260': 'mine', 'user:someone-else com260': 'theirs' }
+      const out: string[] = []
+      await client.proxy(['frobnicate'], true, (_stream, text) => out.push(text.trim()))
+      expect(JSON.parse(out.join(''))).toEqual({ tokens: JSON.stringify({ 'claude:old-cli com260': 'mine' }), other: null })
+      // A client with no tokens sends no field at all, as before.
+      const empty = new BoardsClient(join(dir, 'tokens.sock'), 'claude:old-cli')
+      const plain: string[] = []
+      await empty.proxy(['frobnicate'], true, (_stream, text) => plain.push(text.trim()))
+      expect(JSON.parse(plain.join('')).tokens).toBeNull()
+    } finally { await running.close() }
+  })
+
   it('runs a command about boardd\'s state on boardd\'s machine, not on the one it was typed on', async () => {
     // Two state directories: the workstation's (where the CLI runs) and the boardd's (where the markets are).
     const remoteState = join(dir, 'remote-state')

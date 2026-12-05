@@ -277,10 +277,17 @@ function cliEndpoint(options: GatewayOptions): Endpoint {
       if ((args as string[]).some(arg => arg === '--as' || arg.startsWith('--as=') || arg === '--state-dir' || arg.startsWith('--state-dir='))) {
         throw new BoardError('invalid', '代跑的命令以调用者的身份执行，不能带 --as 或 --state-dir')
       }
+      // The caller's own lock tokens, for the command to prove a lock it holds: the CLI boardd runs has this machine's
+      // state directory, not the caller's, so a lock taken on the caller's machine is otherwise invisible to it. Only
+      // the caller's own holder's entries are taken — a token is proof of one person's lock, not a general key.
+      const tokens: Record<string, string> = {}
+      if (body.tokens && typeof body.tokens === 'object') for (const [key, value] of Object.entries(body.tokens as Record<string, unknown>)) {
+        if (typeof value === 'string' && value && key.startsWith(`${caller.holder} `)) tokens[key] = value
+      }
       return new EventStream((emit, end, signal) => {
         // The same Node flags as boardd itself (on some CPUs it needs --no-sparkplug to run at all).
         const child = spawn(process.execPath, [...process.execArgv, options.cli!, ...(args as string[]), ...(body.json === true ? ['--json'] : [])], {
-          env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1', BOARDS_RUN: runId(headers), ...(options.marketCli ? { BOARDLAB_MARKET_CLI: options.marketCli } : {}), ...(options.marketSdk ? { BOARDLAB_SDK: options.marketSdk } : {}) },
+          env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1', BOARDS_RUN: runId(headers), ...(Object.keys(tokens).length ? { BOARDS_LOCK_TOKENS: JSON.stringify(tokens) } : {}), ...(options.marketCli ? { BOARDLAB_MARKET_CLI: options.marketCli } : {}), ...(options.marketSdk ? { BOARDLAB_SDK: options.marketSdk } : {}) },
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         child.stdout.setEncoding('utf8').on('data', text => emit('out', { stream: 'stdout', text }))

@@ -267,6 +267,13 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   const remote = !client.transport.label.startsWith('/')
   // A remote boardd's lock tokens are kept with this user's configuration, not in a state directory.
   const tokens = new TokenStore(remote ? join(dirname(remoteConfigPath()), 'tokens.json') : join(stateDir, 'cli-tokens.json'))
+  // A command boardd runs for a client (`POST /api/cli`) has this machine's state directory, not the caller's: the
+  // caller's own lock tokens come with it, so a lock taken on their machine can be proven here.
+  if (process.env.BOARDS_LOCK_TOKENS) {
+    try { tokens.adopt(JSON.parse(process.env.BOARDS_LOCK_TOKENS) as Record<string, string>) } catch { /* a malformed value proves nothing */ }
+  }
+  // And the other way: a command this process forwards to boardd carries the caller's own tokens along.
+  client.lockTokens = tokens.of(holder)
   const help = name === 'help' || flags.has('help')
   const asked = args.length ? args.join('\0') : flags.has('all') ? '--all' : undefined
 
