@@ -1,10 +1,10 @@
 {
   "name": "boardlab-core",
-  "version": "0.2.132",
+  "version": "0.2.133",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "The core of boardlab: board locks, the backend contract, boardd's API gateway, the CLI framework and the default page. Distributions add modules.",
+  "description": "The core of boardlab: board locks, the backend contract, boardd's API gateway, the CLI framework, the SDK and the client library. Distributions add modules and pages.",
   "packageManager": "pnpm@11.28.5",
   "engines": {
     "node": ">=24"

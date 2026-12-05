@@ -22,11 +22,12 @@ import { fileURLToPath } from 'node:url'
 const SOURCE = /\.(ts|tsx|mjs|js)$/
 const BUILTINS = new Set(builtinModules.flatMap(name => [name, `node:${name}`]))
 
-function walk(dir) {
+function walk(dir, inside = () => true) {
   if (!existsSync(dir)) return []
   return readdirSync(dir).flatMap(name => {
     const path = join(dir, name)
-    return statSync(path).isDirectory() ? walk(path) : SOURCE.test(name) ? [path] : []
+    if (!inside(path)) return []
+    return statSync(path).isDirectory() ? walk(path, inside) : SOURCE.test(name) ? [path] : []
   })
 }
 
@@ -96,7 +97,10 @@ export function checkArchitecture(root = process.cwd()) {
   // A package that is part of the layering (the core, to a distribution): `boardlab-core/core/lab.ts` is core/src/core/lab.ts.
   const aliases = Object.entries(rules.aliases ?? {})
   const maxLines = rules.maxLines ?? 800, debts = rules.debts ?? {}
-  const files = (rules.roots ?? ['src']).flatMap(dir => walk(join(root, dir))).map(rel)
+  // `ignore`: paths or directory names a market does not own (`node_modules`, a build script at the root).
+  const ignored = rules.ignore ?? []
+  const inside = path => { const r = rel(path); return !ignored.some(item => r === item || r.startsWith(`${item}/`)) }
+  const files = (rules.roots ?? ['src']).flatMap(dir => walk(join(root, dir), inside)).map(rel)
   const moduleImports = new Map()
 
   for (const file of files) {
@@ -147,7 +151,8 @@ export function checkArchitecture(root = process.cwd()) {
     if (!files.includes(file)) report('architecture.json', 1, 'size', `debt ${file} does not exist; remove it`)
     else if (readFileSync(join(root, file), 'utf8').split('\n').length <= maxLines) report('architecture.json', 1, 'size', `${file} is within ${maxLines} lines now; remove its debt`)
   }
-  if (!rules.modules) return violations           // a repository of no modules (the core itself)
+  // A market (`src/modules` is absent) states its own module rules elsewhere: nothing to check here.
+  if (!rules.modules || !existsSync(join(root, 'src/modules'))) return violations
 
   // Declared module dependencies: known modules, no cycles.
   const known = new Set(readdirSync(join(root, 'src/modules')).filter(name => statSync(join(root, 'src/modules', name)).isDirectory()))
