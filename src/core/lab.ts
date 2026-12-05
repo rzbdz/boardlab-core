@@ -4,7 +4,7 @@
  * deployment can do beyond that, from the hardware on this machine to a remote lab, comes from the modules it loads.
  */
 import { basename } from 'node:path'
-import type { Action, Firmware, Lease, State } from '../shared/types.ts'
+import type { Action, Firmware, Lease, LoadProblem, State } from '../shared/types.ts'
 import { Api, type Endpoint } from './api.ts'
 import { Backends } from './backends.ts'
 import { BoardError } from './errors.ts'
@@ -55,6 +55,12 @@ export interface BoardLabOptions extends KernelOptions {
   catalog?: string[]
   /** Each module's settings, by id (what its catalog entry, or its market, was made with). */
   settings?: Record<string, Record<string, unknown>>
+  /**
+   * Modules the configuration asked for that could not be built at all (a market entry that does not export a module,
+   * a manifest naming a file it does not carry): they never become plugins, so nothing else can report them. `state()`
+   * hands them to every reader (the page, the installer's post-start check).
+   */
+  loadProblems?: LoadProblem[]
 }
 
 /** A running piece of a module (a timer, a stream): started with boardd, stopped with it. */
@@ -74,6 +80,8 @@ export class BoardLab {
   readonly markets: Markets
   /** The module markets boardd was started with: what they offer, and which modules came from one. */
   readonly moduleMarkets: ModuleMarket[]
+  /** The modules that could not be built at all (see `BoardLabOptions.loadProblems`); reported in `state()`. */
+  readonly loadProblems: LoadProblem[]
   /** Every endpoint, the core's and the modules'; a gateway serves them. */
   readonly api = new Api()
   /** The plugin runtime: what a module registers, and how to take it back. */
@@ -121,6 +129,7 @@ export class BoardLab {
     this.consoles = new Consoles(this, options.consoleTiming)
     this.markets = new Markets(this.kernel)
     this.moduleMarkets = options.moduleMarkets ?? []
+    this.loadProblems = options.loadProblems ?? []
     this.api.add('core', [...coreEndpoints(this), ...debugEndpoints(this), ...marketEndpoints(this), ...moduleMarketEndpoints(this), ...databaseEndpoints(this)])
     this.kernel.recordUndo = undo => this.loader.record(undo)
     this.api.track(undo => this.loader.record(undo))
@@ -208,6 +217,7 @@ export class BoardLab {
   state(you: string): State {
     const state: State = {
       boards: this.boards.list(), labs: this.backends.labSettings(), firmware: this.download.firmware(),
+      ...(this.loadProblems.length ? { loadProblems: this.loadProblems } : {}),
       proposals: this.proposals.pending(), modules: this.modules(), plugins: this.plugins(), you, now: this.kernel.iso(), yields: this.locks.yieldsList(you),
       attention: this.relay.waiting(),
       restored: restoreRecord(this.kernel.db), markets: this.markets.list(),

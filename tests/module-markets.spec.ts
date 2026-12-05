@@ -144,6 +144,15 @@ describe('a module from a market', () => {
     const lab = new BoardLab({ db: openDatabase(join(state, 'boards.sqlite')), modules: selected.map(({ module }) => module), moduleMarkets: marketsOf(state) })
     expect(lab.api.list().some(item => item.path === '/api/probe')).toBe(true)
     expect(lab.state('user:a').plugins).toContainEqual(expect.objectContaining({ id: 'probe', status: 'active' }))
+    // Nothing asked for failed here: the state carries no load problems at all (not an empty list a page must special-case).
+    expect(lab.state('user:a').loadProblems).toBeUndefined()
+    // A module that could not be built (a bad entry, a missing dependency) is carried, even though it never became a
+    // plugin — what a page and an installer's post-start check report.
+    const withProblem = new BoardLab({
+      db: openDatabase(join(state, 'boards-problems.sqlite')), modules: [], moduleMarkets: marketsOf(state),
+      loadProblems: [{ id: 'broken', market: 'demo', problem: 'demo/broken: 没有默认导出一个模块' }],
+    })
+    expect(withProblem.state('user:a').loadProblems).toEqual([{ id: 'broken', market: 'demo', problem: 'demo/broken: 没有默认导出一个模块' }])
     await lab.loader.remove('probe')
     expect(lab.api.list().some(item => item.path === '/api/probe')).toBe(false)
   })

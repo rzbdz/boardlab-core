@@ -11,6 +11,7 @@ import { marketsOf, marketModules } from './markets.ts'
 import { loadConfig, type BoarddConfig } from './config.ts'
 import { describe, loadCommands } from '../cli/market-cli.ts'
 import type { RemoteCommandGroup } from '../shared/commands.ts'
+import type { LoadProblem } from '../shared/types.ts'
 import { serve } from './http.ts'
 
 export interface BoarddOptions {
@@ -104,13 +105,23 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
   // Modules the configuration takes from a market (see markets.ts). One that cannot be imported is said and left out,
   // never fatal: it is a package the machine's owner chose, and the rest of the lab — and the page that says what is
   // wrong with it — must still come up.
-  for (const problem of markets.flatMap(market => market.problems)) console.error(`boardd: ${problem}`)
+  // What asked to be loaded and was not: said in the log, and carried in the state (`loadProblems`) so the page and an
+  // installer's post-start check can report it — a module that fails to import never becomes a plugin, and `plugins`
+  // alone would make 0.5.5rc7's outage (every market module failing on a stale copy) look like a clean start.
+  const loadProblems: LoadProblem[] = markets.flatMap(market => market.problems.map(problem => ({ id: null, market: market.id, problem })))
+  for (const problem of loadProblems) console.error(`boardd: ${problem.problem}`)
   const sdk = options.shipped?.('dist/sdk.js') ?? null
   const asked = Object.keys(selection).filter(id => fromMarket.has(id))
   // Without the SDK a market module cannot `import 'boardlab'`: each one asked for is said, rather than boardd not starting.
-  if (asked.length && !sdk) for (const id of asked) console.error(`boardd: 模块加载不了，这次没有装它：${id}（这个 boardlab 没有带 dist/sdk.js，市场的模块要它才能 import 'boardlab'）`)
+  if (asked.length && !sdk) for (const id of asked) {
+    const problem = `${id}（这个 boardlab 没有带 dist/sdk.js，市场的模块要它才能 import 'boardlab'）`
+    loadProblems.push({ id, market: null, problem }); console.error(`boardd: 模块加载不了，这次没有装它：${problem}`)
+  }
   const marketResult = sdk ? await marketModules(options.stateDir, selection, options.catalog.map(entry => entry.id), sdk) : { loaded: [], failed: [] }
-  for (const { problem } of marketResult.failed) console.error(`boardd: 模块加载不了，这次没有装它：${problem}`)
+  for (const { id, problem } of marketResult.failed) {
+    loadProblems.push({ id, market: markets.find(market => market.modules.some(module => module.id === id))?.id ?? null, problem })
+    console.error(`boardd: 模块加载不了，这次没有装它：${problem}`)
+  }
   const fromMarkets = marketResult.loaded
   const modules = [...builtIn, ...fromMarkets.map(({ module }) => module)]
   for (const { module, settings } of fromMarkets) config.modules[module.id] = settings
@@ -135,7 +146,7 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
   const db = openDatabase(file, { backups, restore: !options.sharedDatabase })
   const lab = new BoardLab({
     db, stateDir: options.stateDir, firmwareDir: options.firmwareDir, filesDir: join(options.stateDir, 'files'),
-    bootTiming: config.timing.boot, consoleTiming: config.timing.console, modules, moduleMarkets: markets,
+    bootTiming: config.timing.boot, consoleTiming: config.timing.console, modules, moduleMarkets: markets, loadProblems,
     settings: Object.fromEntries(fromMarkets.map(({ module, settings }) => [module.id, settings])),
     // The file a module that changes which modules load (the market's page) has to edit: the one this boardd read, and
     // the ids this distribution brings, so a file naming none is read as boardd reads it — all of them.

@@ -354,6 +354,21 @@ export interface State {
   restored?: DatabaseRestore | null
   /** The image markets set up (see `Market`). */
   markets: Market[]
+  /**
+   * Modules the configuration asked for that could not be loaded: a market entry that does not export a module, one
+   * whose dependency is not selected, or a market manifest that names a file it does not carry. A module that fails to
+   * import never becomes a plugin, so `plugins` cannot say it; this can. Optional: an older boardd does not send it.
+   */
+  loadProblems?: LoadProblem[]
+}
+
+/** A module the configuration asked for and boardd could not bring up, and why (see `State.loadProblems`). */
+export interface LoadProblem {
+  /** The module's id, when the manifest offered one (`<market>/<id>` is what `problem` starts with otherwise). */
+  id: string | null
+  /** The market it was to come from, or null for a problem in a manifest itself. */
+  market: string | null
+  problem: string
 }
 
 /**
