@@ -237,12 +237,16 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'send', usage: ['send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--raw]'],
+    name: 'send', usage: ['send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--eol cr|lf|crlf|none] [--raw]'],
     async run({ client, args, flag, flags, out, target, token }) {
       const text = args[1]
       if (text === undefined) throw new Error('缺少要发送的内容')
+      const eol = flag('eol')
+      if (eol !== undefined && !['cr', 'lf', 'crlf', 'none'].includes(eol)) throw new Error(`--eol 只能是 cr、lf、crlf 或 none：${eol}`)
       const { board, die } = target()
-      const result = await client.send(board, { die, text, newline: !flags.has('raw'), wait: flag('wait'), timeoutMs: flag('timeout') ? parseDuration(flag('timeout')!) : undefined, token: token() })
+      // The end of the line is CR unless said otherwise (a firmware shell such as a UEFI shell answers only to CR);
+      // --raw sends the text as it is, so `boardlab send <board> $'cmd\r' --raw` — the way it had to be spelled — still does.
+      const result = await client.send(board, { die, text, newline: !flags.has('raw'), eol, wait: flag('wait'), timeoutMs: flag('timeout') ? parseDuration(flag('timeout')!) : undefined, token: token() })
       out(result, () => process.stdout.write(result.output + (result.output.endsWith('\n') ? '' : '\n')))
       if (flag('wait') && !result.matched) process.exitCode = 2
     },
