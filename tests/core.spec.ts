@@ -423,6 +423,11 @@ describe('remote labs', () => {
     expect(svc.boards.detail('lab1-sub0-0').actions.filter(action => action.kind === 'reset' || action.kind === 'download').map(action => action.detail)).toEqual(['lab1 sub0-0', 'lab1 sub0-0', 'lab1 sub0-0'])
 
     expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'root@board-a' })).toMatchObject({ matched: true })
+    // A terminal's Enter is CR: it is what a firmware shell (a UEFI shell, say) answers to, and what a running system's
+    // line discipline accepts. `eol: 'lf'` names the other ending for a console that wants one.
+    expect(lab.sent).toEqual(['sub0-0: uname -a\r'])
+    lab.sent.length = 0
+    await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', eol: 'lf', wait: 'root@board-a' })
     expect(lab.sent).toEqual(['sub0-0: uname -a\n'])
     expect(await svc.consoles.log('lab1-sub0-0')).toEqual(['[sub0-0] test-soc login:'])
     // A listing that says the port is down can be a minute old; opening the console asks the lab.

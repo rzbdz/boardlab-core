@@ -332,8 +332,13 @@ export class Consoles {
     }
   }
 
-  /** Send text to a chip's console under the board's lock and optionally wait for a pattern. */
-  async send(board: string, caller: Caller, input: { die?: string, text: string, newline?: boolean, wait?: string, timeoutMs?: number }): Promise<SendResult> {
+  /**
+   * Send text to a chip's console under the board's lock and optionally wait for a pattern. A console that is a serial
+   * port takes a CR as Enter (a firmware shell such as a UEFI shell treats LF as a character, so a line sent with it
+   * never runs); a console that is a system's own line discipline takes LF. The caller can name the ending (`eol`), or
+   * send none (`newline: false`): the answer says which bytes went out, so a person can see it.
+   */
+  async send(board: string, caller: Caller, input: { die?: string, text: string, newline?: boolean, eol?: string, wait?: string, timeoutMs?: number }): Promise<SendResult & { eol?: string }> {
     const lease = this.lab.locks.authorize(board, caller)
     const chip = this.lab.boards.chip(board, input.die)
     let pattern: RegExp | null = null
@@ -341,6 +346,11 @@ export class Consoles {
       try { pattern = new RegExp(input.wait) } catch { throw new BoardError('invalid', `等待模式不是合法正则：${input.wait}`) }
     }
     const route = this.lab.backends.route(board, chip.die)
+    // What ends the line: the caller's own choice; else CR, what a terminal's Enter sends (a firmware shell such as a
+    // UEFI shell answers only to CR, and a line ended with LF leaves the shell waiting), unless the backend says its
+    // console is a running system's own line discipline. `raw` (newline: false) sends the text as it is.
+    if (input.eol !== undefined && !['cr', 'lf', 'crlf', 'none'].includes(String(input.eol))) throw new BoardError('invalid', `eol 只能是 cr、lf、crlf 或 none：${input.eol}`)
+    const eol = input.newline === false ? '' : input.eol === 'lf' ? '\n' : input.eol === 'crlf' ? '\r\n' : input.eol === 'none' ? '' : input.eol === 'cr' ? '\r' : route.backend.serial.gated ? '\n' : '\r'
     const session = await route.backend.serial.open(route.config, route.target, { history: false })
     let output = ''
     try {
@@ -352,7 +362,7 @@ export class Consoles {
           if (pattern?.test(stripAnsi(output))) { clearTimeout(timer); resolve(true) }
         })
         session.onClose(() => { clearTimeout(timer); resolve(false) })
-        session.send(input.text + (input.newline === false ? '' : '\n'))
+        session.send(input.text + eol)
       })
       this.lab.kernel.record(lease.holder, board, 'send', `${chip.die}: ${input.text.slice(0, 120)}`, true, pattern ? (matched ? '匹配' : '超时') : null, null, { title: '串口输入' })
       return { output: stripAnsi(output), matched }

@@ -456,7 +456,7 @@ export class BoardsClient {
   download(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/download', { board, token }) }
   /** `download`'s old name and path: the same operation, so a client written before it keeps working. */
   fastboot(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/fastboot', { board, token }) }
-  send(board: string, input: { die?: string, text: string, newline?: boolean, wait?: string, timeoutMs?: number, token?: string | null }) { return this.call<SendResult>('POST', '/api/send', { board, ...input }) }
+  send(board: string, input: { die?: string, text: string, newline?: boolean, eol?: string, wait?: string, timeoutMs?: number, token?: string | null }) { return this.call<SendResult>('POST', '/api/send', { board, ...input }) }
   /** Keystrokes for the board's console, sent as they are (needs the lock). */
   input(board: string, input: { die?: string, data: string, token?: string | null, human?: boolean }) { return this.call<{ ok: true }>('POST', '/api/console/input', { board, ...input }) }
   /**
