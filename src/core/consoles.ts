@@ -346,11 +346,12 @@ export class Consoles {
       try { pattern = new RegExp(input.wait) } catch { throw new BoardError('invalid', `等待模式不是合法正则：${input.wait}`) }
     }
     const route = this.lab.backends.route(board, chip.die)
-    // What ends the line: the caller's own choice; else CR, what a terminal's Enter sends (a firmware shell such as a
-    // UEFI shell answers only to CR, and a line ended with LF leaves the shell waiting), unless the backend says its
-    // console is a running system's own line discipline. `raw` (newline: false) sends the text as it is.
+    // What ends the line: the caller's own choice; else what the backend says its console's line discipline takes; else
+    // CR, what a terminal's Enter sends (a firmware shell such as a UEFI shell answers only to CR, and a line ended with
+    // LF leaves the shell waiting). `raw` (newline: false) sends the text as it is. The lock's input gate says nothing
+    // about this: a gated console can still be a firmware's, as a local board's is.
     if (input.eol !== undefined && !['cr', 'lf', 'crlf', 'none'].includes(String(input.eol))) throw new BoardError('invalid', `eol 只能是 cr、lf、crlf 或 none：${input.eol}`)
-    const ending = input.newline === false ? 'none' : input.eol === undefined ? (route.backend.serial.gated ? 'lf' : 'cr') : String(input.eol)
+    const ending = input.newline === false ? 'none' : input.eol === undefined ? (route.backend.serial.ending ?? 'cr') : String(input.eol)
     const eol = ending === 'lf' ? '\n' : ending === 'crlf' ? '\r\n' : ending === 'cr' ? '\r' : ''
     const session = await route.backend.serial.open(route.config, route.target, { history: false })
     let output = ''

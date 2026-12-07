@@ -435,6 +435,19 @@ describe('remote labs', () => {
     lab.sent.length = 0
     expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', newline: false, wait: 'root@board-a' })).toMatchObject({ eol: 'none' })
     expect(lab.sent).toEqual(['sub0-0: uname -a'])
+    // The lock's input gate is not the line ending: a gated console can be a firmware's (a local board's serial-mux
+    // port), and a line ended with LF never runs there. Only a backend that says its console is a running system's own
+    // line discipline gets another default, and one that names no ending gets CR.
+    lab.serial.gated = true
+    lab.sent.length = 0
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'fs0:', wait: 'root@board-a' })).toMatchObject({ eol: 'cr' })
+    expect(lab.sent).toEqual(['sub0-0: fs0:\r'])
+    lab.serial.ending = 'lf'
+    lab.sent.length = 0
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'fs0:', wait: 'root@board-a' })).toMatchObject({ eol: 'lf' })
+    expect(lab.sent).toEqual(['sub0-0: fs0:\n'])
+    lab.serial.gated = false
+    lab.serial.ending = undefined
     // The command says what went after the text on stderr (stdout stays the console's own words), so a shell that ran
     // nothing is told apart from a line that was never ended; `--json` carries the same as `eol`.
     const { boardCommands } = await import('../src/cli/commands/boards.ts')

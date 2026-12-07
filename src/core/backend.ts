@@ -185,6 +185,13 @@ export interface SerialCapability {
   online?(target: BoardTarget): boolean
   /** Its consoles have input gates that follow the lock, so a lock comes with a gate token. */
   gated?: boolean
+  /**
+   * What ends a line this console's own line discipline takes (`cr`, `lf` or `crlf`), for a console that is a running
+   * system's rather than a firmware's: boardd sends that when the caller names no `eol`. Absent: CR, what a terminal's
+   * Enter sends and what a firmware shell such as a UEFI shell answers to. Not the gate: whether the lock gates input
+   * says nothing about how the board reads a line.
+   */
+  ending?: 'cr' | 'lf' | 'crlf'
   /** Its console's log over a time range, searched (see LogQuery); for a backend that keeps logs it can read back. */
   logs?(config: LabConfig, target: BoardTarget, query: LogQuery): Promise<LogRange>
   /**
