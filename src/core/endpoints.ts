@@ -214,7 +214,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         const name = board(body)
         // A backend that runs the whole boot itself stops it if it says so; boardd's own file-by-file boot stops between files.
         const operation = lab.backends.route(name).backend.download.boot ? 'boot' as const : true
-        return { output: await doing(name, 'boot', '启动中', caller.holder, body, signal => lab.download.boot(name, who(caller.holder, body), { die: body.die, files: body.files }, signal), true, operation) }
+        return { output: await doing(name, 'boot', '启动中', caller.holder, body, signal => lab.download.boot(name, who(caller.holder, body), { die: body.die, files: body.files, noReset: body.noReset === true }, signal), true, operation) }
       },
     },
     {

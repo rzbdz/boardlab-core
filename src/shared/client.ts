@@ -472,7 +472,8 @@ export class BoardsClient {
   bootMarks(board: string, die?: string) { return this.call<BootMark[]>('GET', `/api/boot-marks?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`) }
   log(board: string, die?: string, lines = 200) { return this.call<{ lines: string[] }>('GET', `/api/log?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}&lines=${lines}`) }
   stage(board: string, firmware: string, die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/stage', { board, firmware, die, token }) }
-  boot(board: string, files: string[], die?: string, token?: string | null) { return this.startRun('/api/boot', { board, files, die, token }) }
+  /** Load files from RAM: `noReset` continues into a board a person left in its download mode instead of resetting it. */
+  boot(board: string, files: string[], die?: string, token?: string | null, noReset?: boolean) { return this.startRun('/api/boot', { board, files, die, token, ...(noReset ? { noReset: true } : {}) }) }
   bootSdk(board: string, input: { sdk: string, method?: string, variant?: string, brk?: string, bootArgs?: string }, token?: string | null) { return this.startRun('/api/boot/sdk', { board, ...input, token }) }
   /** Where an SDK's recipe can stop early (empty when the backend has no break points). */
   /** The ways a board can boot an SDK, as its backend reports them (`BuildMethod`). */

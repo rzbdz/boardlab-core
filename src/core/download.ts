@@ -85,7 +85,7 @@ export class Download {
    * CLI sent. A backend that declares `backendFiles` can also fetch an HTTP(S) URL or read `host:/absolute/path`
    * itself. Anything else is a file on this machine. Never flashes.
    */
-  async boot(board: string, caller: Caller, input: { die?: string, files: string[] }, signal?: AbortSignal): Promise<string> {
+  async boot(board: string, caller: Caller, input: { die?: string, files: string[], noReset?: boolean }, signal?: AbortSignal): Promise<string> {
     const lease = this.lab.locks.authorize(board, caller)
     const { board: target, chip, route } = this.port(board, input.die)
     if (!input.files.length) throw new BoardError('invalid', '要按顺序给出启动文件：boardd 自带固件的名字，或文件的绝对路径')
@@ -115,7 +115,7 @@ export class Download {
       // The backend runs the whole sequence, under its own busy guard and log.
       const names = files.map((file, index) => `${index + 1}/${files.length} ${basename(file.path)} ${file.sha256.slice(0, 12) || '板卡主机取文件'}`).join('，')
       try {
-        const output = await download.boot(route.config, route.target, files, this.timing, signal)
+        const output = await download.boot(route.config, route.target, files, this.timing, signal, input.noReset === true)
         this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '), null, { title: '内存启动' })
         return [...listing, output].join('\n')
       } catch (error) {

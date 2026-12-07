@@ -965,6 +965,42 @@ describe('remote labs', () => {
     await expect(svc.download.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['host:/products/Image.itb'] })).rejects.toThrow(/这个实验室不能/)
   })
 
+  it('continues into a board a person left in its download mode when asked, and resets into it otherwise', async () => {
+    // A board stopped in its SPL's fastboot after one file is not in the SoC's download mode a boot starts with: the
+    // command line can say `--no-reset`, and the backend's own run continues into the board instead of resetting it.
+    class WaitingLab extends FakeLab {
+      asked: Array<boolean | undefined> = []
+      constructor() {
+        super()
+        this.download.backendFiles = true
+        this.download.boot = async (_config, _target, _files, _timing, _signal, noReset) => { this.asked.push(noReset); return 'job boot-1 succeeded' }
+      }
+    }
+    const lab = new WaitingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
+    shipFirmware('fsbl', 'shipped FSBL')
+    await svc.download.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['fsbl'] })
+    await svc.download.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['fsbl'], noReset: true })
+    expect(lab.asked).toEqual([false, true])
+    // The gateway carries it from a client; a request without it is a boot that resets first.
+    await call(svc, '/api/boot', 'claude:s1', { board: 'lab1-sub0-0', token, files: ['fsbl'], noReset: true })
+    await call(svc, '/api/boot', 'claude:s1', { board: 'lab1-sub0-0', token, files: ['fsbl'] })
+    expect(lab.asked.slice(2)).toEqual([true, false])
+    // `boardlab boot <board> <files> --no-reset` asks for it; the flag alone, with no value, is the switch.
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
+    const running = await serve(svc, { port: 0, socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    const quiet = { log: console.log, error: console.error }
+    console.log = () => {}; console.error = () => {}
+    try {
+      await main(['lock', 'lab1-sub0-0', '--for', '接着加载', '--state-dir', dir, '--as', 'claude:cli'])
+      await main(['boot', 'lab1-sub0-0', 'fsbl', '--no-reset', '--state-dir', dir, '--as', 'claude:cli'])
+      await main(['boot', 'lab1-sub0-0', 'fsbl', '--state-dir', dir, '--as', 'claude:cli'])
+    } finally { Object.assign(console, quiet); await running.close() }
+    expect(lab.asked.slice(4)).toEqual([true, false])
+  })
+
   it('registers a board a person described through the compose method alone, and records a failed one', async () => {
     // A compose method describes a board rather than finding one: no scan runs, nothing on the board is touched, and
     // no confirmation is asked. The two kinds of method are not interchangeable, and core is what keeps them apart.

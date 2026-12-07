@@ -243,8 +243,11 @@ export interface DownloadCapability {
   /**
    * For a backend that can run a whole RAM boot itself: load the files in order, waiting for the download port between
    * them as `timing` says, in one call. Without it boardd stages file by file.
+   *
+   * `noReset` is a board a person left waiting in its download mode: the run continues into it instead of resetting
+   * the board first. A backend that cannot see that state refuses with its own message rather than resetting anyway.
    */
-  boot?(config: LabConfig, target: BoardTarget, files: BootFile[], timing: PortTiming, signal?: AbortSignal): Promise<string>
+  boot?(config: LabConfig, target: BoardTarget, files: BootFile[], timing: PortTiming, signal?: AbortSignal, noReset?: boolean): Promise<string>
 }
 
 /** The boards of a backend that lists them itself; the rest register boards through boardd. */
