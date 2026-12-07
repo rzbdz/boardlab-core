@@ -335,8 +335,9 @@ export class Consoles {
   /**
    * Send text to a chip's console under the board's lock and optionally wait for a pattern. A console that is a serial
    * port takes a CR as Enter (a firmware shell such as a UEFI shell treats LF as a character, so a line sent with it
-   * never runs); a console that is a system's own line discipline takes LF. The caller can name the ending (`eol`), or
-   * send none (`newline: false`): the answer says which bytes went out, so a person can see it.
+   * never runs). A backend whose console is a running system's own line discipline declares its ending
+   * (`SerialCapability.ending`); the caller can name one (`eol`), or send none (`newline: false`): the answer says which
+   * bytes went out, so a person can see it.
    */
   async send(board: string, caller: Caller, input: { die?: string, text: string, newline?: boolean, eol?: string, wait?: string, timeoutMs?: number }): Promise<SendResult> {
     const lease = this.lab.locks.authorize(board, caller)
