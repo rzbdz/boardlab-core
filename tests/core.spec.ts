@@ -426,9 +426,37 @@ describe('remote labs', () => {
     // A terminal's Enter is CR: it is what a firmware shell (a UEFI shell, say) answers to, and what a running system's
     // line discipline accepts. `eol: 'lf'` names the other ending for a console that wants one.
     expect(lab.sent).toEqual(['sub0-0: uname -a\r'])
+    // The answer names the bytes that actually went out, so a person reading a shell that did nothing can tell whether
+    // the line ended the way they meant it to (`boardlab send --json` shows it).
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'root@board-a' })).toMatchObject({ eol: 'cr' })
     lab.sent.length = 0
-    await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', eol: 'lf', wait: 'root@board-a' })
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', eol: 'lf', wait: 'root@board-a' })).toMatchObject({ eol: 'lf' })
     expect(lab.sent).toEqual(['sub0-0: uname -a\n'])
+    lab.sent.length = 0
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', newline: false, wait: 'root@board-a' })).toMatchObject({ eol: 'none' })
+    expect(lab.sent).toEqual(['sub0-0: uname -a'])
+    // The command says what went after the text on stderr (stdout stays the console's own words), so a shell that ran
+    // nothing is told apart from a line that was never ended; `--json` carries the same as `eol`.
+    const { boardCommands } = await import('../src/cli/commands/boards.ts')
+    const send = boardCommands.commands.find(item => item.name === 'send')!
+    const answer = { output: 'Shell> ', matched: false, eol: 'cr' }
+    const runSend = (json: boolean) => send.run({
+      args: ['send', 'lab1-sub0-0', 'fs0:'], argv: [], flags: new Map(), flag: (key: string) => key === 'wait' ? 'Shell>' : undefined, json,
+      out: (value: unknown, text: () => void) => { said.push(JSON.stringify(value)); text() }, stateDir: dir, catalog: [],
+      client: { send: async () => answer } as never, holder: claude.holder, remote: false,
+      target: () => ({ board: 'lab1-sub0-0', die: undefined }), token: () => null, keepToken: () => {},
+    } as never)
+    const said: string[] = [], errors: string[] = [], written: string[] = []
+    const stderr = console.error, stdout = process.stdout.write.bind(process.stdout)
+    console.error = (line: string) => { errors.push(line) }
+    process.stdout.write = ((chunk: string) => { written.push(chunk); return true }) as typeof process.stdout.write
+    try {
+      await runSend(false)
+      await runSend(true)
+    } finally { console.error = stderr; process.stdout.write = stdout }
+    expect(errors.join('\n')).toContain('行尾 cr')
+    expect(written.join('')).toContain('Shell> ')
+    expect(said.join('\n')).toContain('"eol":"cr"')
     expect(await svc.consoles.log('lab1-sub0-0')).toEqual(['[sub0-0] test-soc login:'])
     // A listing that says the port is down can be a minute old; opening the console asks the lab.
     expect(svc.boards.get('lab1-sub0-1').chips[0]!.online).toBe(false)

@@ -509,7 +509,8 @@ export interface DebugResult { message: string, data?: Array<{ label: string, va
 
 /** Opaque input-gate capability supplied by a backend; boardd uses it for its own input. */
 export interface LockResult { lease: Lease | null, token: string | null, gateToken: string | null, queued: { position: number } | null }
-export interface SendResult { output: string, matched: boolean }
+/** What a sent line did: the console's output, whether `--wait` matched, and the ending that went after the text. */
+export interface SendResult { output: string, matched: boolean, eol?: string }
 
 /**
  * Lines of a log, each with its number and its position (both parallel to `lines`). Lines are numbered in order from

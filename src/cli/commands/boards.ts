@@ -238,7 +238,7 @@ const commands: Command[] = [
   },
   {
     name: 'send', usage: ['send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--eol cr|lf|crlf|none] [--raw]'],
-    async run({ client, args, flag, flags, out, target, token }) {
+    async run({ client, args, flag, flags, json, out, target, token }) {
       const text = args[1]
       if (text === undefined) throw new Error('缺少要发送的内容')
       const eol = flag('eol')
@@ -247,6 +247,9 @@ const commands: Command[] = [
       // The end of the line is CR unless said otherwise (a firmware shell such as a UEFI shell answers only to CR);
       // --raw sends the text as it is, so `boardlab send <board> $'cmd\r' --raw` — the way it had to be spelled — still does.
       const result = await client.send(board, { die, text, newline: !flags.has('raw'), eol, wait: flag('wait'), timeoutMs: flag('timeout') ? parseDuration(flag('timeout')!) : undefined, token: token() })
+      // What went after the text, on stderr so a script's stdout stays the console's own words: a shell that ran nothing
+      // is then told apart from a line that was never ended. `--json` carries the same as `eol`.
+      if (!json) console.error(`已发送（行尾 ${result.eol ?? 'none'}）`)
       out(result, () => process.stdout.write(result.output + (result.output.endsWith('\n') ? '' : '\n')))
       if (flag('wait') && !result.matched) process.exitCode = 2
     },

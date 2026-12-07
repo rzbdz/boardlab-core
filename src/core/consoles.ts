@@ -338,7 +338,7 @@ export class Consoles {
    * never runs); a console that is a system's own line discipline takes LF. The caller can name the ending (`eol`), or
    * send none (`newline: false`): the answer says which bytes went out, so a person can see it.
    */
-  async send(board: string, caller: Caller, input: { die?: string, text: string, newline?: boolean, eol?: string, wait?: string, timeoutMs?: number }): Promise<SendResult & { eol?: string }> {
+  async send(board: string, caller: Caller, input: { die?: string, text: string, newline?: boolean, eol?: string, wait?: string, timeoutMs?: number }): Promise<SendResult> {
     const lease = this.lab.locks.authorize(board, caller)
     const chip = this.lab.boards.chip(board, input.die)
     let pattern: RegExp | null = null
@@ -350,7 +350,8 @@ export class Consoles {
     // UEFI shell answers only to CR, and a line ended with LF leaves the shell waiting), unless the backend says its
     // console is a running system's own line discipline. `raw` (newline: false) sends the text as it is.
     if (input.eol !== undefined && !['cr', 'lf', 'crlf', 'none'].includes(String(input.eol))) throw new BoardError('invalid', `eol 只能是 cr、lf、crlf 或 none：${input.eol}`)
-    const eol = input.newline === false ? '' : input.eol === 'lf' ? '\n' : input.eol === 'crlf' ? '\r\n' : input.eol === 'none' ? '' : input.eol === 'cr' ? '\r' : route.backend.serial.gated ? '\n' : '\r'
+    const ending = input.newline === false ? 'none' : input.eol === undefined ? (route.backend.serial.gated ? 'lf' : 'cr') : String(input.eol)
+    const eol = ending === 'lf' ? '\n' : ending === 'crlf' ? '\r\n' : ending === 'cr' ? '\r' : ''
     const session = await route.backend.serial.open(route.config, route.target, { history: false })
     let output = ''
     try {
@@ -365,7 +366,9 @@ export class Consoles {
         session.send(input.text + eol)
       })
       this.lab.kernel.record(lease.holder, board, 'send', `${chip.die}: ${input.text.slice(0, 120)}`, true, pattern ? (matched ? '匹配' : '超时') : null, null, { title: '串口输入' })
-      return { output: stripAnsi(output), matched }
+      // `eol` names what was appended after the text (`none` for `--raw` and `--eol none`), so a line that did nothing
+      // on a shell can be told from one that was never ended.
+      return { output: stripAnsi(output), matched, eol: ending }
     } finally { session.close() }
   }
 }
