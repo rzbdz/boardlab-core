@@ -381,6 +381,28 @@ function stampPattern(source: string): RegExp | null {
   if (!source || source.length > 400 || /\(\?<|\(\?P/.test(source)) return null
   try { return new RegExp(source) } catch { return null }
 }
+/** A stamp with the whole date and time (`2026-12-08 03:09:57`), or only the clock (`03:09:57`). */
+const DATED = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/
+const CLOCK = /^\d\d:\d\d:\d\d$/
+/**
+ * The time of day a range's bound names, whichever form it was written in: `2026-12-08 03:00:00` and `03:00:00` alike.
+ * An absent bound is the whole day on that side (`00:00:00` / `99:99:99`), so it reads the same as a clock.
+ */
+const clockOf = (bound: string, edge: 'low' | 'high') =>
+  CLOCK.test(bound) ? bound : DATED.test(bound) ? bound.slice(11, 19) : edge === 'low' ? '00:00:00' : '99:99:99'
+/**
+ * Whether a line whose stamp `said` (`2026-12-08 03:09:57`, or the clock alone `03:09:57`) falls in a range. A range
+ * is written as a whole date and time or as a clock. A stamp that carries only a clock is compared on the time of day,
+ * since that is all it has (the line's own day is the host's, and the log's day is the range's); a stamp with a date is
+ * compared whole, unless the range itself was written as a clock.
+ */
+function withinRange(said: string, lo: string, hi: string): boolean {
+  const byClock = CLOCK.test(lo) || CLOCK.test(hi)
+  if (DATED.test(said) && !byClock) return lo <= said && said <= hi
+  const saidClock = DATED.test(said) ? said.slice(11, 19) : said
+  if (!CLOCK.test(saidClock)) return lo <= said && said <= hi
+  return clockOf(lo, 'low') <= saidClock && saidClock <= clockOf(hi, 'high')
+}
 /** At most this many lines on either side of a window, and this many match numbers from one search. */
 export const MAX_SPAN = 5000
 export const MAX_HITS = 1_000_000
@@ -461,8 +483,8 @@ export function filterLog(lines: LogLines | string[], query: LogQuery, stamp?: s
   const pattern = stamp ? stampPattern(stamp) : null
   for (let index = 0; index < lines.length; index++) {
     const line = log.at(index)
-    const at = (pattern ?? STAMP).exec(line)?.[1] ?? (pattern ? STAMP.exec(line)?.[1] : undefined)
-    if (at) inside = lo <= at && at <= hi
+    const said = (pattern ?? STAMP).exec(line)?.[1] ?? (pattern ? STAMP.exec(line)?.[1] : undefined)
+    if (said) inside = withinRange(said, lo, hi)
     if (!inside || (needle && !line.toLowerCase().includes(needle)) || (rx && !rx.test(line))) continue
     matched++
     if (query.hits ? found.length < maxHits : true) found.push(index)

@@ -68,6 +68,19 @@ describe('reading a log', () => {
     expect(readLog(own, 100, 'e1', { since, until, hits: true, maxHits: 1 }, '(?<=x)y')).toMatchObject({ matched: 0 })
   })
 
+  it('reads a range against a backend stamp that carries only the time of day', () => {
+    // serial-mux reports `[YYYY-MM-DD HH:MM:SS] ` and the page draws the time it gives; but a backend may report only a
+    // clock (`HH:MM:SS`), which is what a range's time would be compared with. The line's own date tells the day, so a
+    // dated `since`/`until` still has to match it on the time: compared as strings, `2026-12-08 00:00:00` never matches
+    // `03:09:57` and the whole range reads as empty.
+    const dated = ['[2026-12-08 03:09:57] sys: 0x1200', '[2026-12-08 03:10:59] SETUP: 0x0 0x9 0x1 ']
+    const clock = '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?'
+    expect(readLog(dated, 0, 'e1', { since: '2026-12-08 00:00:00' }, clock)).toMatchObject({ lines: dated })
+    expect(readLog(dated, 0, 'e1', { until: '2026-12-08 03:10:00' }, clock)).toMatchObject({ lines: dated.slice(0, 1) })
+    // A time-only range keeps working the same way (the common form is what it always was).
+    expect(readLog(dated, 0, 'e1', { since: '03:10:00' }, clock)).toMatchObject({ lines: dated.slice(1) })
+  })
+
   it('reads a window around a line by its number or position, and says whether the log goes on', () => {
     // Numbered from 100: the 100 lines before were dropped from the buffer.
     const middle = readLog(lines, 100, 'e1', { at: 'line:105', before: 2, after: 1 })

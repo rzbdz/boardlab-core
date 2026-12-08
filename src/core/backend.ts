@@ -203,8 +203,13 @@ export interface SerialCapability {
 
 /**
  * What part of a console's log. A search: lines stamped from `since` to `until` (`YYYY-MM-DD HH:MM:SS`, either may be
- * absent), keeping those matching `grep` (text, case-blind; a regex with `regex`), at most `limit`, the last ones unless
- * `first`; with `hits`, only where every match is (`LogRange.hits`, at most `maxHits`), not the lines.
+ * absent, a bound as short as `YYYY-MM-DD` meaning that whole day), keeping those matching `grep` (text, case-blind; a
+ * regex with `regex`), at most `limit`, the last ones unless `first`; with `hits`, only where every match is
+ * (`LogRange.hits`, at most `maxHits`), not the lines.
+ *
+ * `since` and `until` are matched against the time each line carries: a backend reports where that is
+ * (`ConsoleHello.stamp`, the same one the page draws), and a stamp that carries only a clock (`03:09:57`) is compared
+ * on the time of day, so a dated range still selects its lines rather than reading as empty.
  *
  * With `at`, a window of the log instead, unsearched: `before` lines up to the line at `at`, that line, and `after`
  * lines past it. `at` is a position an earlier answer gave, `line:<n>` for the line numbered n, or `start` / `end` of
