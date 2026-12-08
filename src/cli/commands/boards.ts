@@ -119,11 +119,14 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'reset', usage: ['reset <board> | download <board>\t需要持有锁'],
+    // What a reset guarantees is only the restart: whether the board reaches a system is its own boot's business, and
+    // the page state (`mediaBoot`) says what the lab tries. Saying it here keeps an agent from waiting for a download
+    // mode that a reset was never promised to produce.
+    name: 'reset', usage: ['reset <board>\t复位板子，尽力让它启动自己的系统：不保证进得去系统，复位后自己看串口确认；要保证板子停在下载/刷机模式用 download（要拿锁）'],
     async run({ client, out, target, token }) { await client.reset(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已复位`)) },
   },
   {
-    name: 'download', usage: [],
+    name: 'download', usage: ['download <board>\t复位并停在 boot ROM 的下载模式等下载文件：要保证板子停在下载/刷机模式时用它，不要拿 reset 代替（要拿锁；fastboot 是它的旧名）'],
     async run({ client, out, target, token }) { await client.download(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入下载模式（停在 boot ROM 等下载文件）`)) },
   },
   {
@@ -342,8 +345,8 @@ const commands: Command[] = [
     name: 'boot',
     usage: [
       'boot <board> --sdk <SDK> [--method <方式>] [--variant V] [--break 名字]\t用 SDK 的产物启动或刷机，方式由后端报告（load、download 或它自己的），板子所在主机自己去构建服务器取',
-      'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> <firmware> … <image>',
-      'boot <board> <文件>… --no-reset\t板子已经停在下载模式（SPL/fastboot 等待）时直接接着加载，不先复位；默认先复位进下载模式',
+      'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；加载成功不等于起来了，自己看串口确认；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> <firmware> … <image>',
+      'boot <board> <文件>… --no-reset\t板子已经停在下载模式（SPL/fastboot 等待）时直接接着加载，不先复位；默认先用 download 复位进下载模式（要保证停在下载模式时也是用它）',
       '（boot、flash：Ctrl-C 只是不再跟着看，操作在 boardd 里继续，用 boardlab cancel <board> 停下它；--cancel-on-interrupt 让 Ctrl-C 直接取消；boardd 中途重启时操作不丢，命令行会重新连上并跟到它结束，按它的结果退出）',
     ],
     run: context => boot(context, 'boot'),

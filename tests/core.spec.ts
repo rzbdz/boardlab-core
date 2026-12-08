@@ -2509,6 +2509,12 @@ describe('the bare distribution', () => {
     expect(cli.usage('module')).toMatch(/module search <文字>/)
     expect(cli.usage('market')).toMatch(/market add <市场> <git 地址>/)
     expect(cli.usage('reset')).toMatch(/reset <board>/)
+    // Each says what it guarantees: a reset only tries the board's own boot, a download stops in the boot ROM. A board
+    // that must be left in its download mode is then not left waiting behind a reset (feedback #60).
+    expect(cli.usage('reset')).toMatch(/不保证进得去系统/)
+    expect(cli.usage('reset')).toMatch(/download/)
+    expect(cli.usage('download')).toMatch(/停在 boot ROM 的下载模式/)
+    expect(cli.usage('boot')).toMatch(/加载成功不等于起来了/)
     expect(cli.usage('flash')).toMatch(/flash <board> <链接\|文件> \[--flasher <工具>\][\s\S]*flash <board> --sdk <SDK>/)
     expect(cli.usage('nope')).toMatch(/没有这个命令或分组：nope/)
     // --all leads with a word index, so a reader scans for the one command or flag it needs instead of reading it whole.

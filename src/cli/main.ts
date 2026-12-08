@@ -108,7 +108,7 @@ function usageOf(groups: CommandGroup[], topic?: string): string {
     ['list', '板子、槽位和锁'],
     ['lock <板子> --for <用途>', '拿锁（--wait 排队等到）；用完 unlock <板子>'],
     ['console <板子>', '串口终端（Ctrl-A Ctrl-X 退出）'],
-    ['reset <板子> | download <板子>', '复位、进下载模式（要拿锁）'],
+    ['reset <板子> | download <板子>', '复位（尽力启动系统，看串口确认）、进下载模式（保证停在下载模式，要拿锁）'],
     ['boot <板子> --sdk <SDK>', '用 SDK 的产物内存启动（--method download 刷机）'],
     ['help <命令|分组>', '一条命令或一组的用法（--all 全部并带索引；--json 给程序）'],
   ]
