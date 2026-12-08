@@ -2592,6 +2592,18 @@ describe('boardd API', () => {
       expect(file.headers['content-disposition']).toBe('attachment; filename="lab1-sub0-0-202611100900-202611101000.log"')
       expect(file.body).toBe('[2026-11-10 09:00:00] from the lab\n')
       expect((await get('/api/logs?board=lab1-sub0-0&since=yesterday')).status).toBe(400)
+      // A time range is every line in it: nobody types `--limit` to ask for a range, so a request that names no limit
+      // is not capped at what one screenful of a page holds (2000) and then quietly returns only that many of 3000.
+      const many = Array.from({ length: 3000 }, (_, i) => `[2026-11-10 0${Math.floor(i / 600)}:00:0${i % 10}] line ${i}`)
+      lab.serial.logs = async (_config, target, query) => {
+        asked.push([target.device, query])
+        const limit = query.limit ?? 20000
+        return { lines: many.slice(-limit), matched: many.length, truncated: many.length > limit }
+      }
+      const range = JSON.parse((await get('/api/logs?board=lab1-sub0-0&since=2026-11-10%2000:00:00&until=2026-11-10%2005:00:00')).body)
+      expect(range.matched).toBe(3000)
+      expect(range.lines).toHaveLength(3000)
+      expect(range.truncated).toBe(false)
     } finally { await running.close() }
   })
 

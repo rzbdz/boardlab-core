@@ -264,7 +264,7 @@ const commands: Command[] = [
   {
     name: 'logs',
     usage: [
-      'logs <board>[.<die>] [--grep 文字] [--regex] [--since 时间] [--until 时间] [--limit 2000] [--first] [--numbers]\t搜串口日志：每行前面是它的行号（--numbers）',
+      'logs <board>[.<die>] [--grep 文字] [--regex] [--since 时间] [--until 时间] [--limit N] [--first] [--numbers]\t搜串口日志：每行前面是它的行号（--numbers）；--since/--until 的范围不写 --limit 就是范围内全部，--limit 只收窄',
       'logs <board>[.<die>] --grep 文字 --hits\t只看匹配在第几行，和一共多少行',
       'logs <board>[.<die>] --line N [--before 20] [--after 20]\t看第 N 行前后；--at 位置（start、end 或上次给的）也行',
     ],

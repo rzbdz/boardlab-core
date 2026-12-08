@@ -189,7 +189,9 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         const stamp = (key: string) => { const value = query.get(key); if (value && !/^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?$/.test(value)) throw new BoardError('invalid', `${key} 要写成 YYYY-MM-DD HH:MM:SS`); return value }
         const result = await lab.consoles.logs(board, query.get('die') ?? undefined, {
           since: stamp('since'), until: stamp('until'), grep: query.get('grep') || null, regex: query.get('regex') === '1',
-          limit: Number(query.get('limit') ?? (query.get('download') === '1' ? 200000 : 2000)), first: query.get('first') === '1',
+          // What a request that names no `limit` gets: a download or a time range is every line it asked for (the
+          // ranges are the point of asking), while a plain read with neither is the last screenful a page draws.
+          limit: Number(query.get('limit') ?? (query.get('download') === '1' || query.get('since') || query.get('until') ? 200000 : 2000)), first: query.get('first') === '1',
           hits: query.get('hits') === '1', maxHits: query.get('maxHits') ? Number(query.get('maxHits')) : undefined,
           at: query.get('at') || null, before: Number(query.get('before') ?? 0), after: Number(query.get('after') ?? 0),
           marks, fromLine: query.get('fromLine') ? Number(query.get('fromLine')) : undefined,
