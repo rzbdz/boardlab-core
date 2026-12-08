@@ -170,7 +170,7 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'confirm', usage: ['confirm <board> [<备注>] [--request <请求 id>]\t由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）；带上提示里的请求 id，重复确认不会报错'],
+    name: 'confirm', usage: ['confirm <board> [<备注>] [--request <请求 id>]\t由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）；带上提示里的请求 id，重复确认不报错，已经没人等这一步时也只说一声（不当作失败）'],
     async run({ client, args, flag, out, target }) { const result = await client.confirm(target().board, args.slice(1).join(' '), flag('request')); out(result, () => console.log(result.message)) },
   },
   {
