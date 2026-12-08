@@ -354,8 +354,7 @@ const commands: Command[] = [
       'flash <board> <链接|文件> [--flasher <工具>] [--refresh]\t用刷机包刷机（要拿锁）：链接由板子所在主机下载（后端可以按链接缓存一段时间，--refresh 重新下载；收哪些链接看 show 里的 packages），本机的文件先传给 boardd；不给 --flasher 时板卡主机按板子、SoC、主机的顺序选第一个能用的刷机工具，下载和复位前就先检查；--flasher 指定一个，主机上没有或用不了就报错并列出可用的',
       'flash <board> --image <市场>:<路径>\t用镜像市场里的镜像刷机（boardlab images 看有哪些）',
       'flash <board> <包> --plan\t只看这个包会写什么：各介质和分区，哪些能单独刷；不碰板子',
-      'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的，或 plan 里 presets 的一个：--preset <名字>）；--reset 刷完复位，从刚写的系统启动',
-      'flash <board> <包> --preset <名字>\t按后端给出的选择刷（boardlab flash <board> <包> --plan 列出 presets 和各自写哪里）',
+      'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的；只写这些，另一个介质上的同名分区也一起）：要写哪几个介质由刷机工具按板子自己决定，人挑的是分区；--reset 刷完复位，从刚写的系统启动',
       'flash <board> --sdk <SDK> [--variant V]\t用 SDK 的产物刷机：走这个后端写存储的那种方式，同 boot --sdk <SDK> --method <方式>',
       'boot|flash <board> --sdk <SDK> --boot-args <参数>\t只改这一次启动的内核命令行（例如 maxcpus=1 \'dyndbg=… …\'），不改 SDK 的启动配置；值以 - 开头时写成 --boot-args=<参数>',
     ],
@@ -447,23 +446,9 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
       const plan = await client.flashPlan(board, pkg, text => { if (!json) process.stderr.write(text) }, token())
       return out(plan, () => printPlan(plan))
     }
-    let partitions = flag('partitions')?.split(',').map(name => name.trim()).filter(Boolean)
-    let layout: string | undefined
-    // A preset the backend named, by id or by its label: a person picks "NOR boot" rather than every partition name the
-    // package's several media list. The preset names its layout too, so a board whose medium is another one is told
-    // by the backend rather than handed another medium's partitions.
-    const presetWanted = flag('preset')
-    if (presetWanted) {
-      if (partitions?.length) throw new Error('--preset 和 --partitions 选一个：--preset 是后端给的整套选择，--partitions 是逐片挑')
-      const plan = await client.flashPlan(board, pkg, text => { if (!json) process.stderr.write(text) }, token())
-      const presets = plan.presets ?? []
-      const preset = presets.find(item => item.id === presetWanted) ?? presets.find(item => item.label === presetWanted)
-      if (!preset) throw new Error(`这个包没有 presets 里的 ${presetWanted}：${presets.length ? presets.map(item => `${item.id}（${item.label}）`).join('、') : '它没有给 presets，用 --partitions 逐片挑'}`)
-      partitions = preset.partitions
-      layout = preset.layout
-    }
+    const partitions = flag('partitions')?.split(',').map(name => name.trim()).filter(Boolean)
     if (!json) console.error(`${board}：刷机包 ${what}${partitions?.length ? `，只刷 ${partitions.join('、')}` : ''}，要几分钟…`)
-    const result = await client.flashPackage(board, { ...pkg, ...(partitions?.length ? { partitions } : {}), ...(layout ? { layout } : {}), ...(flags.has('reset') ? { reset: true } : {}) }, token())
+    const result = await client.flashPackage(board, { ...pkg, ...(partitions?.length ? { partitions } : {}), ...(flags.has('reset') ? { reset: true } : {}) }, token())
     return out(result, () => console.log(result.output))
   }
   if (flag('sdk') || command === 'flash') {
@@ -494,20 +479,34 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
   out(result, () => console.log(result.output))
 }
 
-/** A package's plan as a person reads it: each medium, then its partitions with where they go and what writes them. */
+/**
+ * A package's plan as a person (or an agent reading it) picks from: each medium, then its partitions with where they go
+ * and what writes them; the names `--partitions` takes, once each, and which of them are the boot chain's own (`hidden`
+ * in the vendor's layout — written like any other). Which layouts the board's media get is the flasher's own choice,
+ * so nothing here offers a medium to pick.
+ */
 function printPlan(plan: FlashPlan) {
   const size = (bytes: number | null) => bytes === null ? '—' : bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GiB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(bytes % (1 << 20) ? 1 : 0)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} B`
   console.log(`${plan.package}${plan.partial ? '（可以只刷其中几个分区：--partitions）' : '（只能整包刷）'}`)
-  if (plan.presets?.length) {
-    console.log('\n可以按名字整组选（--preset）：')
-    for (const preset of plan.presets) console.log(`  ${preset.id}  ${preset.label}${preset.about ? `：${preset.about}` : ''}\n      ${preset.layout}：${preset.partitions.join('、') || '（没有能单独刷的分区）'}`)
-  }
   for (const medium of plan.media) {
     console.log(`\n${medium.label}${medium.size !== null ? `  ${size(medium.size)}` : ''}`)
     for (const part of medium.partitions) {
       const range = part.offset === null ? '' : `@${size(part.offset)}`
-      console.log(`  ${part.selectable ? '·' : ' '} ${part.name.padEnd(12)} ${range.padEnd(12)} ${size(part.size).padEnd(10)} ${part.image ? `${part.image}（${size(part.payload)}）` : '（包里没有，不写）'}`)
+      const mark = part.hidden ? '（系统）' : ''
+      console.log(`  ${part.selectable ? '·' : ' '} ${part.name.padEnd(12)}${mark.padEnd(6)} ${range.padEnd(12)} ${size(part.size).padEnd(10)} ${part.image ? `${part.image}（${size(part.payload)}）` : '（包里没有，不写）'}`)
     }
+  }
+  // One name is one choice, however many layouts hold it: --partitions writes it wherever the package places it.
+  const names = new Set<string>()
+  const hidden = new Set<string>()
+  for (const medium of plan.media) for (const part of medium.partitions) {
+    if (!part.selectable) continue
+    names.add(part.name)
+    if (part.hidden) hidden.add(part.name)
+  }
+  if (plan.partial && names.size) {
+    console.log(`\n可以单独刷的分区（--partitions）：${[...names].join('、')}`)
+    if (hidden.size) console.log(`其中是启动链自己的（系统）：${[...hidden].join('、')}；它们和别的分区一样可以单独刷`)
   }
   for (const note of plan.notes) console.log(`\n注意：${note}`)
 }

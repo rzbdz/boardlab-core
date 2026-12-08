@@ -347,14 +347,17 @@ export interface PortsCapability {
  * `PackageKinds`), or a file on this machine (`path`). `sha256`, when known, is what it must hash to (a backend may
  * use a copy it already has). `flasher` names the backend's tool to write it with; null lets the backend choose.
  * `refresh`: fetch `url` again even when the backend keeps a cached copy of it. `partitions`: write only these of
- * the package's partitions (names as the backend's `plan` gives them); absent, the whole package.
+ * the package's partitions (names as the backend's `plan` gives them); absent, the whole package. Which layouts a
+ * package's media get, and in what order, is the backend's own choice; a person chooses partitions.
  */
 export interface FlashPackage {
   url?: string, path?: string, sha256?: string | null, flasher?: string | null, refresh?: boolean
   /** Only these partitions (a plan's names). */
   partitions?: string[]
-  /** Only this layout's medium (a plan's preset): with a backend that writes one layout of a package it carries
-   * layouts for several media in. */
+  /**
+   * The protocol a backend uses to make a package's own choice for it here, and no part of what a person chooses:
+   * goflash still chooses the layouts. Kept so a flash recorded with one reads back as it was.
+   */
   layout?: string
 }
 
