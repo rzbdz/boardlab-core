@@ -268,9 +268,10 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       method: 'POST', path: '/api/flash/package', about: '用刷机包刷机：镜像市场里的镜像（image: {market, path}）、链接（url，后端自己取，板子上的 packages 说它收哪些）或传上来的文件（sha256），flasher 选刷机工具，refresh 让后端不用它缓存的这个链接、重新下载；partitions 只刷这些分区（名字照 /api/flash/plan 给的），reset 刷完复位', handle: async ({ body, caller }) => {
         const name = board(body)
         const partitions = Array.isArray(body.partitions) ? body.partitions.map(String) : null
-        // `layout`: a preset's medium (one layout the package carries), so only that one is written.
-        const layout = typeof body.layout === 'string' ? body.layout : null
-        const input = { ...packageInput(body), partitions, layout, reset: body.reset === true }
+        // A request that still names a layout (the old preset) is refused rather than written as a whole package: a
+        // dropped choice must not quietly become a bigger write. The flasher chooses the layouts.
+        if (body.layout !== undefined && body.layout !== null) throw new BoardError('invalid', '刷机不再指定介质/布局：由刷机工具照板子自己选，用 partitions 只刷其中几个分区')
+        const input = { ...packageInput(body), partitions, reset: body.reset === true }
         // A page tells a flash from a boot by the run's kind, not its label.
         return { output: await doing(name, 'flash', '刷机中', caller.holder, body, (signal, line, context) => lab.download.flashPackage(name, who(caller.holder, body), input, signal, line, context), true, 'flash') }
       },

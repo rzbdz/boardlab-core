@@ -354,11 +354,6 @@ export interface FlashPackage {
   url?: string, path?: string, sha256?: string | null, flasher?: string | null, refresh?: boolean
   /** Only these partitions (a plan's names). */
   partitions?: string[]
-  /**
-   * The protocol a backend uses to make a package's own choice for it here, and no part of what a person chooses:
-   * goflash still chooses the layouts. Kept so a flash recorded with one reads back as it was.
-   */
-  layout?: string
 }
 
 /**

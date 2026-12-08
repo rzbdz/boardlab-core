@@ -444,6 +444,9 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
       pkg = link ? { url: from!, ...(flags.has('refresh') ? { refresh: true } : {}) } : { sha256: await client.sendFile(resolve(from!), size => { if (!json) console.error(`已传 ${from}（${size} 字节）`) }) }
     }
     if (flag('flasher')) pkg.flasher = flag('flasher')!
+    // `--preset` used to name a medium, which the flasher now chooses on its own; it is refused rather than left
+    // unread, which would write the whole package where a person meant a part of it.
+    if (flags.has('preset')) throw new Error('刷机不再用 --preset 选介质：写哪几个介质由刷机工具照板子自己决定，用 --partitions a,b 只刷其中几个分区（名字照 flash --plan）')
     const what = image ?? from!
     if (flags.has('plan')) {
       const plan = await client.flashPlan(board, pkg, text => { if (!json) process.stderr.write(text) }, token())
@@ -484,9 +487,9 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
 
 /**
  * A package's plan as a person (or an agent reading it) picks from: each medium, then its partitions with where they go
- * and what writes them; the names `--partitions` takes, once each, and which of them are the boot chain's own (`hidden`
- * in the vendor's layout — written like any other). Which layouts the board's media get is the flasher's own choice,
- * so nothing here offers a medium to pick.
+ * and what writes them; the names `--partitions` takes, once each, and which of them are the boot chain's own (marked
+ * 系统, written like any other). Which layouts the board's media get is the flasher's own choice, so nothing here
+ * offers a medium to pick.
  */
 function printPlan(plan: FlashPlan) {
   const size = (bytes: number | null) => bytes === null ? '—' : bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GiB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(bytes % (1 << 20) ? 1 : 0)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} B`
@@ -495,7 +498,7 @@ function printPlan(plan: FlashPlan) {
     console.log(`\n${medium.label}${medium.size !== null ? `  ${size(medium.size)}` : ''}`)
     for (const part of medium.partitions) {
       const range = part.offset === null ? '' : `@${size(part.offset)}`
-      const mark = part.hidden ? '（系统）' : ''
+      const mark = part.system ? '（系统）' : ''
       console.log(`  ${part.selectable ? '·' : ' '} ${part.name.padEnd(12)}${mark.padEnd(6)} ${range.padEnd(12)} ${size(part.size).padEnd(10)} ${part.image ? `${part.image}（${size(part.payload)}）` : '（包里没有，不写）'}`)
     }
   }
@@ -505,7 +508,7 @@ function printPlan(plan: FlashPlan) {
   for (const medium of plan.media) for (const part of medium.partitions) {
     if (!part.selectable) continue
     names.add(part.name)
-    if (part.hidden) hidden.add(part.name)
+    if (part.system) hidden.add(part.name)
   }
   if (plan.partial && names.size) {
     console.log(`\n可以单独刷的分区（--partitions）：${[...names].join('、')}`)

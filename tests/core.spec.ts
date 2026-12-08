@@ -1483,10 +1483,10 @@ describe('remote labs', () => {
     const plan = {
       package: 'pkg.zip', partial: true, notes: ['the layout is chosen once the board is seen'],
       // The package carries a layout for each medium, and the flasher chooses which the board gets: a person picks
-      // partitions. `env` is the boot chain's own (`hidden` in the vendor's layout) and can be picked like the rest.
+      // partitions. `env` is the boot chain's own (`system`) and can be picked like the rest.
       media: [{ id: 'table-a', label: 'disk · 8 MiB', size: 8 << 20, partitions: [
         { name: 'boot', offset: 0, size: 1 << 20, image: 'boot.img', payload: 4096, selectable: true },
-        { name: 'env', offset: 1 << 20, size: 64 << 10, image: 'env.bin', payload: 64 << 10, selectable: true, hidden: true },
+        { name: 'env', offset: 1 << 20, size: 64 << 10, image: 'env.bin', payload: 64 << 10, selectable: true, system: true },
         { name: 'root', offset: 2 << 20, size: null, image: null, payload: null, selectable: false },
       ] }],
     }
@@ -1555,6 +1555,10 @@ describe('remote labs', () => {
     expect(shown).toMatch(/其中是启动链自己的（系统）：env；它们和别的分区一样可以单独刷/)
     expect(shown).not.toContain('--preset')
     expect(shown).toMatch(/注意：the layout is chosen once the board is seen/)
+    // The old preset is refused, not left unread: an unread --preset would write the whole package.
+    await expect(main(['flash', board, url, '--preset', 'some-layout', '--state-dir', dir, '--as', 'user:alice'])).rejects.toThrow(/--preset/)
+    // A request still naming a layout is refused the same way, before the board is touched.
+    await expect(call(svc, '/api/flash/package', 'claude:s1', { board, token, url, layout: 'some-layout' })).rejects.toThrow(/布局/)
     // The names reach the backend as partitions, and nothing names a layout: which layouts are written stays the
     // flasher's own choice.
     expect(lab.flashed.at(-1)).toEqual({ device: 'sub0-0', pkg: { url, flasher: null, partitions: ['env', 'boot'] } })

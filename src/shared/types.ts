@@ -438,14 +438,15 @@ export interface FlashPartition {
   /** It can be chosen on its own (`FlashPackage.partitions`). */
   selectable: boolean
   /**
-   * The boot chain's own partition in the vendor's terms (`hidden` in its layout): written like any other, and as
-   * choosable, but a page says so — a person replacing `rootfs` alone is not usually touching it.
+   * The boot chain's own partition (the vendor's layout may keep it out of a person's usual view): written like any
+   * other, and as choosable, but a page says so — a person replacing `rootfs` alone is not usually touching it.
    */
-  hidden?: boolean
+  system?: boolean
 }
 
-/** A medium a package lays out (a NOR flash, a disk), in the backend's own words. `kind` groups media (`nor`, `emmc`)
- * so a page can name them without reading a backend's label. */
+/** A medium a package lays out (a flash, a disk), in the backend's own words. `kind` groups media (`nor`, `emmc`, and
+ * whatever else a backend names) so a page can name the kinds it knows without reading a backend's label; a kind it
+ * does not know is shown as it is. */
 export interface FlashMedium { id: string, label: string, size: number | null, kind?: string, partitions: FlashPartition[] }
 
 /**
