@@ -4,7 +4,7 @@ import { BoardsApiError, type PackageRequest } from '../../shared/client.ts'
 import { actionTitle } from '../../shared/types.ts'
 import type { Board, FlashPlan, State } from '../../shared/types.ts'
 import { following, parseDuration, type CliPresentation, type Command, type CommandGroup } from '../command.ts'
-import { pickConsole, streamConsole } from '../console.ts'
+import { pickConsole, streamConsole, tailLines } from '../console.ts'
 
 const presentation: { current: CliPresentation } = { current: {} }
 export function presentBoards(hooks: CliPresentation) { presentation.current = hooks }
@@ -221,7 +221,7 @@ const commands: Command[] = [
   {
     name: 'console',
     usage: [
-      'console <board>[.<die>] [--human]\t串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）；--human：人在键盘前，不查锁直接输入（agent 不要用）',
+      'console <board>[.<die>] [--human] [--timestamps]\t串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）；--human：人在键盘前，不查锁直接输入（agent 不要用）；--timestamps：每行前写主机收到它的时间',
       'console -i\t用方向键选串口，再确认是不是人',
     ],
     async run({ client, holder, args, flags, target, token }) {
@@ -236,7 +236,7 @@ const commands: Command[] = [
       if (human && !holder.startsWith('user:')) throw new Error(`--human 只给人用；现在的身份是 ${holder}（agent 要先 boardlab lock）`)
       // People who locked the board on the page hold it by name, without a token here.
       const lease = (await client.board(picked.board)).board.lease
-      return streamConsole(client, picked.board, picked.die, token(picked.board), lease?.holder === holder, human)
+      return streamConsole(client, picked.board, picked.die, token(picked.board), lease?.holder === holder, human, flags.has('timestamps'))
     },
   },
   {
@@ -258,8 +258,23 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'log', usage: ['log <board>[.<die>] [--lines 200]'],
-    async run({ client, flag, out, target }) { const result = await client.log(target().board, target().die, Number(flag('lines') ?? 200)); out(result, () => console.log(result.lines.join('\n'))) },
+    name: 'log',
+    usage: [
+      'log <board>[.<die>] [--lines 200] [--timestamps] [--json]\t串口最近的输出：--timestamps 每行前写主机收到它的时间（本机时钟，boardd 记的，板子自己的时钟停着也照走）',
+      'log <board>[.<die>] --since <时间> [--until <时间>]\t只要主机在这段时间里收到的行（YYYY-MM-DD HH:MM:SS，或带毫秒的 ISO 时间）；不写 --lines 就是这段时间里全部',
+    ],
+    async run({ client, flag, flags, json, out, target }) {
+      const { board, die } = target()
+      // A moment as boardd takes one: milliseconds, or a date and time as a person writes it. Without `--lines`, a
+      // time range is every line in it (the point of asking); a plain read is the last screenful.
+      const since = flag('since'), until = flag('until')
+      const range = since !== undefined || until !== undefined
+      const lines = Number(flag('lines') ?? (range ? 0 : 200))
+      if (!Number.isInteger(lines) || lines < 0) throw new Error(`--lines 要写整数：${flag('lines')}`)
+      const result = await client.log(board, die, { lines, since, until })
+      // A line nobody timed (taken in before the console watched) has no time to write: it is shown as it is.
+      out(result, () => { for (const line of tailLines(result, flags.has('timestamps'))) console.log(line) })
+    },
   },
   {
     name: 'logs',

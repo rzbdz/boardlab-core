@@ -7,6 +7,7 @@ import type { PackageInput } from './download.ts'
 import type { RunContext } from './kernel.ts'
 import type { BoardLab } from './lab.ts'
 import { stripAnsi } from './text.ts'
+import { parseTime } from './consoles.ts'
 
 /** A console's resume point as a viewer sends it back: `since=<epoch>:<offset>`. Anything else is no place at all. */
 export function consolePlace(value: string | null): { epoch: string, at: number } | null {
@@ -149,7 +150,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
 
     // ---------- consoles ----------
     {
-      method: 'GET', path: '/api/console', about: '看串口：先给最近的输出（since=<epoch>:<offset> 上次看到的连接从这里接着给，只补断开期间的那一段），再实时推送（raw=1 保留转义序列）；打不开时，事件流的请求收到 closed 和原因', handle: async ({ query, headers }) => {
+      method: 'GET', path: '/api/console', about: '看串口：先给最近的输出（since=<epoch>:<offset> 上次看到的连接从这里接着给，只补断开期间的那一段），再实时推送（raw=1 保留转义序列；times=1 每行带主机收到它的时间）；打不开时，事件流的请求收到 closed 和原因', handle: async ({ query, headers }) => {
         const name = named(query.get('board'))
         const place = consolePlace(query.get('since'))
         let session: Awaited<ReturnType<typeof lab.consoles.open>>
@@ -160,18 +161,22 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           return new EventStream((emit, end) => { emit('closed', (error as Error).message); end() })
         }
         const clean = query.get('raw') === '1' ? (text: string) => text : stripAnsi
+        // With `times=1`, every line carries when the console read it (a line and its time, `{ line, at }`), and each
+        // piece of output carries the moment it was read (`{ text, at }`): the host's own clock, which keeps going while
+        // the board's stands still. A line the console holds no time for has none.
+        const times = query.get('times') === '1'
         return new EventStream((emit, end, signal) => {
           // Which boardd process serves it: a viewer that reconnects to another one knows boardd restarted. The hello
           // carries how the backend stamps a line, so the page draws a time without knowing whose console it is.
-          emit('hello', { boot: lab.kernel.boot, stamp: session.hello.stamp ?? null })
+          emit('hello', { boot: lab.kernel.boot, stamp: session.hello.stamp ?? null, times })
           // A connection with no place of its own gets the newest output (the last ~8 MB of a long boot log), and
           // is told where that leaves it. One resuming from a place gets exactly what came after it — nothing when
           // nothing did — and is told how much could not be filled in when the console printed more than it keeps.
-          const { lines, place: there, lost } = session.from(place)
-          emit('history', lines.map(clean))
+          const { lines, place: there, lost, times: received } = session.from(place)
+          emit('history', lines.map((line, index) => times ? { line: clean(line), at: received[index] ?? null } : clean(line)))
           emit('place', { epoch: there.epoch, at: there.at, lost })
           const decoder = new TextDecoder()
-          session.onOutput(data => emit('output', clean(decoder.decode(data, { stream: true }))))
+          session.onOutput(data => emit('output', times ? { text: clean(decoder.decode(data, { stream: true })), at: lab.kernel.now() } : clean(decoder.decode(data, { stream: true }))))
           session.onClose(reason => { emit('closed', reason); end() })
           // boardd itself stopping is not the port closing: it says so in an event of its own.
           const stopping = (reason: string) => { emit('restart', { reason }); end() }
@@ -204,7 +209,21 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       },
     },
     { method: 'GET', path: '/api/boot-marks', about: '这块板子的串口上，哪些行是一次启动的开头：核心自带的（U-Boot SPL、OpenSBI、EDK2、U-Boot、Linux），加上它的后端添的', handle: ({ query }) => lab.consoles.bootMarks(named(query.get('board')), query.get('die') ?? undefined) },
-    { method: 'GET', path: '/api/log', about: '串口最近的输出', handle: async ({ query }) => ({ lines: (await lab.consoles.log(named(query.get('board')), query.get('die') ?? undefined, Number(query.get('lines') ?? 200))).map(stripAnsi) }) },
+    {
+      method: 'GET', path: '/api/log', about: '串口最近的输出，每行带主机收到它的时间（times，毫秒）：since/until 按这个时间筛（时间，毫秒，或 YYYY-MM-DD HH:MM:SS），lines 给最后多少行（0 是范围内全部）',
+      handle: async ({ query }) => {
+        const name = named(query.get('board'))
+        const limit = Number(query.get('lines') ?? 200)
+        if (!Number.isInteger(limit) || limit < 0) throw new BoardError('invalid', `lines 要写整数：${query.get('lines')}`)
+        // A moment as a caller names it: a time in milliseconds, or one as a person writes it (`2026-12-09 03:09:57`).
+        const moment = (key: string, edge: 'low' | 'high') => {
+          const value = query.get(key)
+          if (!value) return undefined
+          return /^\d{1,15}$/.test(value) ? Number(value) : parseTime(value, key, edge)
+        }
+        return lab.consoles.recent(name, query.get('die') ?? undefined, { lines: limit, since: moment('since', 'low'), until: moment('until', 'high') })
+      },
+    },
     { method: 'POST', path: '/api/console/input', about: '往串口打字（人可以不拿锁：human）', handle: async ({ body, caller }) => { await lab.consoles.input(board(body), who(caller.holder, body), { die: body.die, data: String(body.data ?? ''), human: body.human === true }) } },
     { method: 'POST', path: '/api/send', about: '往串口发一行，可以等某个输出（newline: false 原样发；eol: cr、lf、crlf、none 指定行尾，默认 CR）', handle: ({ body, caller }) => lab.consoles.send(board(body), who(caller.holder, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, eol: body.eol, wait: body.wait, timeoutMs: body.timeoutMs }) },
 

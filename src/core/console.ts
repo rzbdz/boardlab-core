@@ -14,6 +14,12 @@ export interface ConsoleSession {
   hello: ConsoleHello
   /** Recent output from before the session opened, a line each. */
   history: string[]
+  /**
+   * When each line of `history` was read (milliseconds since the epoch), aligned with it, where the backend knows: a
+   * backlog read back from a log the backend keeps carries the time it received each line, and a line it cannot date is
+   * `null`. Absent when the backend keeps none — the console then times the backlog when it takes it in.
+   */
+  historyAt?: Array<number | null>
   send(data: string | Uint8Array): void
   onOutput(listener: (data: Buffer) => void): () => void
   onClose(listener: (reason: string) => void): void
@@ -36,7 +42,8 @@ export interface ConsoleView extends ConsoleSession {
    * the place they end at (`place`, the watch's own, for a call with none). A place of another watch, or one the watch
    * no longer holds (a console that printed more than it keeps), is answered with what it does hold, from its oldest
    * line, and `lost` says about how many lines could not be filled in. No place at all is a connection arriving fresh:
-   * the newest output, as far back as the watch holds it.
+   * the newest output, as far back as the watch holds it. `times` gives when each line was read (milliseconds since the
+   * epoch), aligned with `lines`; a line the watch holds no time for has `null`.
    */
-  from(place: ConsolePlace | null): { lines: string[], place: ConsolePlace, lost: number | null }
+  from(place: ConsolePlace | null): { lines: string[], times: Array<number | null>, place: ConsolePlace, lost: number | null }
 }

@@ -60,6 +60,68 @@ export async function pickConsole(client: BoardsClient, holder: string): Promise
 const ESCAPE = 0x01
 const ESCAPE_HELP = '\r\n*** boardlab console: Ctrl-A Ctrl-X（或 Ctrl-Q）退出，Ctrl-A Ctrl-A 发送 Ctrl-A，Ctrl-A Ctrl-H 显示这段帮助 ***\r\n'
 
+/** A moment as a stamped console line writes it: the host's time to the millisecond, in this machine's own zone. */
+export function stampText(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
+}
+
+/**
+ * A console event stream, read as lines the CLI prints: `history` and `output` as a stamped stream asks for them
+ * (`times=1`: a line is `{ line, at }`, output is `{ text, at }`), with the end's words as the page says them. Exported
+ * so a test can drive it with frames it writes itself, exactly as the socket delivers them.
+ */
+export function consoleStreamPrinter(write: (text: string) => void, options: { eol: string, timestamps: boolean, at?: () => number } = { eol: '\n', timestamps: false }) {
+  let opened = false
+  // A line the console holds no time for has none to write, even when times were asked for: it goes out as it is. A
+  // piece of output with no time of its own (an older boardd) is stamped when it reaches this machine.
+  const stamp = (at: unknown) => !options.timestamps ? '' : typeof at === 'number' ? `${stampText(at)}  ` : at === undefined ? `${stampText(options.at?.() ?? Date.now())}  ` : ''
+  return {
+    get opened() { return opened },
+    frame(event: string | undefined, value: unknown) {
+      if (event === 'history') {
+        opened = true
+        // With times asked for, each line is `{ line, at }`; without, it is the line itself.
+        const lines = (value as Array<string | { line?: unknown, at?: unknown }>).map(item => typeof item === 'string' ? { line: item } : { line: String(item.line ?? ''), at: item.at })
+        write(lines.map(item => `${stamp(item.at)}${item.line}`).join(options.eol) + options.eol)
+      } else if (event === 'output') {
+        const piece = value as string | { text?: unknown, at?: unknown }
+        const body = typeof piece === 'string' ? piece : String(piece.text ?? '')
+        write(stamp(typeof piece === 'string' ? undefined : piece.at) + body)
+      } else if (event === 'closed' || event === 'restart') write(`${options.eol}${consoleEndText(event, value, opened)}${options.eol}`)
+    },
+  }
+}
+
+/**
+ * The newest lines of a console as a person reads them: the text alone, or with each preceded by the moment the host
+ * read it (`YYYY-MM-DD HH:MM:SS.mmm`, this machine's zone). A line nobody timed goes out as it is.
+ */
+export function tailLines(tail: { entries?: Array<{ line: string, at: number | null }>, lines: string[], times: Array<number | null> }, timestamps: boolean): string[] {
+  const entries = tail.entries ?? tail.lines.map((line, index) => ({ line, at: tail.times[index] ?? null }))
+  return entries.map(entry => timestamps && entry.at !== null ? `${stampText(entry.at)}  ${entry.line}` : entry.line)
+}
+
+/**
+ * A console's events as they arrive on its socket: buffers the bytes, cuts them at `\n\n`, and hands each frame
+ * `{ event, data }` on. The CLI reads a stream this way; a test drives the same reader with frames it writes itself.
+ */
+export function createSseReader(onFrame: (event: string | undefined, data: string) => void) {
+  let buffer = ''
+  return (chunk: string) => {
+    buffer += chunk
+    let index
+    while ((index = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, index); buffer = buffer.slice(index + 2)
+      const event = block.match(/^event: (.*)$/m)?.[1]
+      const data = block.match(/^data: (.*)$/m)?.[1]
+      if (!data) continue
+      onFrame(event, data)
+    }
+  }
+}
+
 /**
  * Keys typed into an interactive console, read the way picocom reads them: Ctrl-A starts a command — Ctrl-X or Ctrl-Q
  * leaves, Ctrl-A sends a Ctrl-A, Ctrl-H shows help — and everything else, Ctrl-C included, goes to the board.
@@ -98,11 +160,16 @@ export function consoleEndText(event: 'closed' | 'restart', value: unknown, open
  * `boardlab console`: the chip's serial console as a terminal. Output streams as the board writes it; on a terminal,
  * what you type goes to the board as you type it while you hold the lock (Ctrl-C too), and Ctrl-A Ctrl-X leaves, as in
  * picocom. Without a terminal it only prints the output, until interrupted.
+ *
+ * `timestamps` writes, before each piece, the moment the host read it (milliseconds since the epoch, as `/api/log` gives
+ * it) — the host's clock, which keeps going while the board's own stands still, so a sleep's wake-up is timed. A
+ * portion of the board's output that is not a line (a `\r` redrawing its row) carries its time too; the newest lines
+ * boardd already had carry the time it read them, and a line it took in before it watched has none.
  */
-export function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean, human = false): Promise<void> {
+export function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean, human = false, timestamps = false): Promise<void> {
   const canType = mine || human
   const tty = process.stdin.isTTY && process.stdout.isTTY
-  const path = `/api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
+  const path = `/api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}${timestamps ? '&times=1' : ''}`
   return new Promise((resolve, reject) => {
     const req = client.open('GET', path)
     let done = false
@@ -121,25 +188,15 @@ export function streamConsole(client: BoardsClient, board: string, die: string |
         return
       }
       const eol = tty ? '\r\n' : '\n'
-      let buffer = '', opened = false
-      response.setEncoding('utf8')
-      response.on('data', chunk => {
-        buffer += chunk
-        let index
-        while ((index = buffer.indexOf('\n\n')) >= 0) {
-          const block = buffer.slice(0, index); buffer = buffer.slice(index + 2)
-          const event = block.match(/^event: (.*)$/m)?.[1]
-          const data = block.match(/^data: (.*)$/m)?.[1]
-          if (!data) continue
-          const value = JSON.parse(data)
-          if (event === 'history') {
-            opened = true
-            process.stdout.write((value as string[]).join(eol) + eol)
-            if (tty) process.stdout.write(`\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : human ? '直接输入（人，不查锁）' : '只读（拿锁后才能输入，人可以加 --human）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
-          } else if (event === 'output') process.stdout.write(value)
-          else if (event === 'closed' || event === 'restart') process.stdout.write(`${eol}${consoleEndText(event, value, opened)}${eol}`)
-        }
+      // Each piece carries the moment boardd read it when times are asked for: a whole line, a row a `\r` redraws, the
+      // line still being written. Without them the stream is the board's own bytes, as it always was.
+      const printer = consoleStreamPrinter(text => process.stdout.write(text), { eol, timestamps })
+      const read = createSseReader((event, data) => {
+        printer.frame(event, JSON.parse(data))
+        if (event === 'history' && tty) process.stdout.write(`\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : human ? '直接输入（人，不查锁）' : '只读（拿锁后才能输入，人可以加 --human）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
       })
+      response.setEncoding('utf8')
+      response.on('data', read)
       response.on('end', () => finish())
     })
     req.on('error', error => finish(error))

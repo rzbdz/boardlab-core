@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, BuildMethod, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
+  BoardChannels, BoardDetail, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
 } from './types.ts'
 
 export const DEFAULT_PORT = 38127
@@ -470,7 +470,19 @@ export class BoardsClient {
   }
   /** The lines that open a boot on a board's console. */
   bootMarks(board: string, die?: string) { return this.call<BootMark[]>('GET', `/api/boot-marks?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`) }
-  log(board: string, die?: string, lines = 200) { return this.call<{ lines: string[] }>('GET', `/api/log?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}&lines=${lines}`) }
+  /**
+   * A console's latest lines, each with the time (milliseconds since the epoch) the host received it — `null` for a
+   * line taken in before the console started watching, which nothing timed. `since`/`until` (milliseconds, or a moment
+   * as a person writes it) keep the lines received in that range; `lines` is how many of the newest to give (0: all).
+   */
+  log(board: string, die?: string, options: { lines?: number, since?: number | string, until?: number | string } = {}) {
+    const params = new URLSearchParams()
+    if (die) params.set('die', die)
+    if (options.lines !== undefined) params.set('lines', String(options.lines))
+    if (options.since !== undefined) params.set('since', String(options.since))
+    if (options.until !== undefined) params.set('until', String(options.until))
+    return this.call<ConsoleTail>('GET', `/api/log?board=${encodeURIComponent(board)}${params.size ? `&${params}` : ''}`)
+  }
   stage(board: string, firmware: string, die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/stage', { board, firmware, die, token }) }
   /** Load files from RAM: `noReset` continues into a board a person left in its download mode instead of resetting it. */
   boot(board: string, files: string[], die?: string, token?: string | null, noReset?: boolean) { return this.startRun('/api/boot', { board, files, die, token, ...(noReset ? { noReset: true } : {}) }) }

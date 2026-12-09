@@ -1,9 +1,14 @@
 /**
  * The last `capacity` lines of a stream, numbered from the first ever pushed: adding a line is O(1), and so is reading
  * one by its number, so a console's buffer never copies itself as output arrives or as a part of it is read.
+ *
+ * A line may carry when it was read (milliseconds since the epoch), the host's own clock rather than anything a board
+ * printed: a console stamps each line as it arrives, so a log's times keep moving while the board's own clock stands
+ * still (a kernel that does not tick through suspend, say). A line given without one has no time of its own.
  */
 export class LineRing {
   private readonly slots: string[]
+  private readonly readAt: Array<number | undefined>
   private head = 0
   private count = 0
   /** How many lines were pushed in all: the next line's number. */
@@ -11,13 +16,17 @@ export class LineRing {
 
   constructor(readonly capacity: number, lines: string[] = []) {
     this.slots = new Array(Math.max(1, capacity))
+    this.readAt = new Array(Math.max(1, capacity))
     for (const line of lines.slice(-this.slots.length)) this.push(line)
   }
 
-  push(line: string): void {
+  push(line: string, at?: number): void {
     const size = this.slots.length
-    if (this.count < size) { this.slots[(this.head + this.count) % size] = line; this.count++ }
-    else { this.slots[this.head] = line; this.head = (this.head + 1) % size }
+    const slot = this.count < size ? (this.head + this.count) % size : this.head
+    this.slots[slot] = line
+    this.readAt[slot] = at
+    if (this.count < size) this.count++
+    else this.head = (this.head + 1) % size
     this.pushed++
   }
 
@@ -25,12 +34,24 @@ export class LineRing {
   get length(): number { return this.count }
   /** The number of the oldest line it holds. */
   get base(): number { return this.pushed - this.count }
+  /** The number the next line pushed will take. */
+  get end(): number { return this.pushed }
+
+  private slot(number: number): number | null {
+    const index = number - this.base
+    return index < 0 || index >= this.count ? null : (this.head + index) % this.slots.length
+  }
 
   /** The line numbered `number`, or undefined when it is not held (gone, or not yet pushed). */
   get(number: number): string | undefined {
-    const index = number - this.base
-    if (index < 0 || index >= this.count) return undefined
-    return this.slots[(this.head + index) % this.slots.length]
+    const slot = this.slot(number)
+    return slot === null ? undefined : this.slots[slot]
+  }
+
+  /** When the line numbered `number` was read, or undefined for one not held or given no time. */
+  at(number: number): number | undefined {
+    const slot = this.slot(number)
+    return slot === null ? undefined : this.readAt[slot]
   }
 
   /** The lines numbered `from` up to `to` (not included), as far as it holds them. */
@@ -38,6 +59,14 @@ export class LineRing {
     const lo = Math.max(from, this.base), hi = Math.min(to, this.pushed)
     const out: string[] = []
     for (let number = lo; number < hi; number++) out.push(this.get(number)!)
+    return out
+  }
+
+  /** When each line `slice()` gives for the same range was read, aligned with it. */
+  sliceAt(from = this.base, to = this.pushed): Array<number | null> {
+    const lo = Math.max(from, this.base), hi = Math.min(to, this.pushed)
+    const out: Array<number | null> = []
+    for (let number = lo; number < hi; number++) out.push(this.at(number) ?? null)
     return out
   }
 }

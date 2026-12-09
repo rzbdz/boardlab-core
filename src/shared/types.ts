@@ -543,6 +543,21 @@ export interface BootLine { line: number, id: string, text: string }
 /** A log as boardd answers: a `LogRange`, and whether it came from the backend's log or the console's buffer. */
 export interface LogResult extends LogRange { source: 'backend' | 'buffer' }
 
+/**
+ * A console's latest lines (`GET /api/log`), as `/api/console` hands them over: what the board wrote, in order, each
+ * with the time the host received it (`times`: milliseconds since the epoch, `null` for a line the console took in
+ * before it started watching and nothing timed; `entries` the two together, line by line). `base` is the number of the
+ * first line here, so a caller reads one by number with `logs --line`; `total` is how many the console holds for the
+ * range asked.
+ */
+export interface ConsoleTail {
+  lines: string[]
+  times: Array<number | null>
+  entries: Array<{ line: string, at: number | null }>
+  base: number
+  total: number
+}
+
 /** Events pushed on /api/events. Console bytes use /api/console. */
 export type CoreEvent =
   | { type: 'changed', board: string | null }

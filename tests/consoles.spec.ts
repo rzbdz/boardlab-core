@@ -8,7 +8,7 @@ import { BoardLab } from '../src/core/lab.ts'
 import type { Backend } from '../src/core/backend.ts'
 import type { ConsoleSession } from '../src/core/console.ts'
 import { serve } from '../src/server/http.ts'
-import { consoleEndText } from '../src/cli/console.ts'
+import { consoleEndText, consoleStreamPrinter, createSseReader, stampText } from '../src/cli/console.ts'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'boardlab-consoles-')) })
@@ -116,7 +116,7 @@ describe('watched consoles', () => {
       const reader = live.body!.getReader()
       let text = ''
       while (!text.includes('event: history')) text += new TextDecoder().decode((await reader.read()).value)
-      expect(text).toContain(`event: hello\ndata: ${JSON.stringify({ boot: svc.kernel.boot, stamp: null })}`)
+      expect(text).toContain(`event: hello\ndata: ${JSON.stringify({ boot: svc.kernel.boot, stamp: null, times: false })}`)
       svc.consoles.shutdown('服务重启')
       for (;;) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value) }
       expect(text).toContain('event: restart\ndata: {"reason":"服务重启"}')
@@ -141,7 +141,7 @@ describe('resuming a console by byte offset', () => {
     expect(session.from({ epoch: first.place.epoch, at: first.place.at + 'same\n'.length }).lines).toEqual(['same'])
     // Nothing since the newest output: nothing to hand over, and no loss.
     const end = session.from(null).place
-    expect(session.from({ epoch: end.epoch, at: end.at })).toEqual({ lines: [], place: end, lost: null })
+    expect(session.from({ epoch: end.epoch, at: end.at })).toEqual({ lines: [], times: [], place: end, lost: null })
     session.close()
   })
 
@@ -205,5 +205,162 @@ describe('the CLI\'s console', () => {
     expect(consoleEndText('closed', 'serial-mux b 丢了串口', true)).toBe('[串口断开：serial-mux b 丢了串口]')
     expect(consoleEndText('closed', 'no such device', false)).toBe('[串口打不开：no such device]')
     expect(consoleEndText('restart', { reason: '服务重启' }, true)).toBe('[服务重启]')
+  })
+})
+
+/** A moment as the CLI writes a stamped line: the host's clock to the millisecond, in this machine's zone. */
+describe('a console line\'s receive time', () => {
+  it('is the host\'s clock, taken as the line arrives, and survives a redraw that leaves no line', async () => {
+    let clock = Date.UTC(2026, 11, 9, 12, 0, 0)
+    const { svc, backend } = lab(() => clock)
+    backend.working = true
+    const session = await svc.consoles.open('b')
+    // A line ticks the console's clock while the board's own clock (a kernel's monotonic one) stands still.
+    clock += 1_000
+    backend.say('before sleep\n')
+    clock += 12_400
+    backend.say('after wake\n')
+    const tail = await svc.consoles.recent('b', undefined, { lines: 10 })
+    // The backlog was taken in when the console started watching, at the clock it then read: the same moment for both.
+    expect(tail.lines).toEqual(['boot', 'before sleep', 'after wake'])
+    expect(tail.times[1]! - tail.times[0]!).toBe(1_000)
+    expect(tail.times[2]! - tail.times[1]!).toBe(12_400)
+    expect(tail.base).toBe(0)
+    session.close()
+  })
+
+  it('keeps the lines a range of that time holds, and the line still being written', async () => {
+    let clock = Date.UTC(2026, 11, 9, 12, 0, 0)
+    const { svc, backend } = lab(() => clock)
+    backend.working = true
+    const session = await svc.consoles.open('b')
+    backend.say('one\n')
+    clock += 5_000
+    backend.say('two\n')
+    clock += 5_000
+    backend.say('three')
+    const early = await svc.consoles.recent('b', undefined, { lines: 0, since: clock - 6_000, until: clock - 1 })
+    expect(early.lines).toEqual(['two'])
+    // The unfinished line is timed by the write that left it: it is in the range it was read in.
+    const all = await svc.consoles.recent('b', undefined, { lines: 0 })
+    expect(all.lines).toEqual(['boot', 'one', 'two', 'three'])
+    expect(all.total).toBe(4)
+    session.close()
+  })
+
+  it('writes that time before each line it prints, and says a line it holds no time for as it is', async () => {
+    expect(stampText(Date.UTC(2026, 11, 9, 4, 5, 6, 78))).toMatch(/^2026-12-09 \d\d:05:06\.078$/)
+    // A fixed zone, so the stamp is the same wherever the test runs: the same instant, written in UTC.
+    const before = process.env.TZ
+    process.env.TZ = 'UTC'
+    try { expect(stampText(Date.UTC(2026, 11, 9, 4, 5, 6, 78))).toBe('2026-12-09 04:05:06.078') } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before }
+    // The console's own stream, as the socket delivers it: a backlog line with its time, then output pieces.
+    const printed: string[] = []
+    const printer = consoleStreamPrinter(text => printed.push(text), { eol: '\n', timestamps: true })
+    const read = createSseReader((event, data) => printer.frame(event, JSON.parse(data)))
+    // Cut into writes that do not line up with frames, as a socket cuts them: a frame split across two chunks is one frame.
+    const frames = [
+      `event: hello\ndata: {"boot":"1","stamp":null,"times":true}\n\n`,
+      `event: history\ndata: ${JSON.stringify([{ line: 'boot', at: Date.UTC(2026, 11, 9, 4, 0, 0) }, { line: 'untimed', at: null }])}\n\n`,
+      `event: output\ndata: ${JSON.stringify({ text: '\r50%\r', at: Date.UTC(2026, 11, 9, 4, 0, 1, 250) })}\n\n`,
+      `event: output\ndata: ${JSON.stringify({ text: 'done\n', at: Date.UTC(2026, 11, 9, 4, 0, 2) })}\n\n`,
+      `event: closed\ndata: "port gone"\n\n`,
+    ].join('')
+    for (const piece of [frames.slice(0, 7), frames.slice(7, 40), frames.slice(40)]) read(piece)
+    const all = printed.join('')
+    // A line with its time and two spaces before the board's own words, then the row a `\r` redrew with its own time.
+    expect(all).toMatch(/^\d{4}-\d\d-\d\d \d\d:00:00\.000  boot\nuntimed\n/)
+    expect(all).toContain('\r50%\r')
+    expect(all).toMatch(/\d{4}-\d\d-\d\d \d\d:00:01\.250  \r50%\r/)
+    expect(all).toMatch(/\d{4}-\d\d-\d\d \d\d:00:02\.000  done\n/)
+    expect(all).toContain('[串口断开：port gone]')
+    // Without `--timestamps` the stream is the board's own bytes, as it always was.
+    const plain: string[] = []
+    const untouched = consoleStreamPrinter(text => plain.push(text), { eol: '\n', timestamps: false })
+    const plainRead = createSseReader((event, data) => untouched.frame(event, JSON.parse(data)))
+    plainRead(`event: history\ndata: ${JSON.stringify([{ line: 'boot', at: 1 }])}\n\nevent: output\ndata: ${JSON.stringify({ text: 'ready\n', at: 2 })}\n\n`)
+    expect(plain.join('')).toBe('boot\nready\n')
+  })
+
+  it('gives the lines the host received in a time range, as `boardlab log --since` asks for them', async () => {
+    let clock = Date.UTC(2026, 11, 9, 12, 0, 0)
+    const { svc, backend } = lab(() => clock)
+    backend.working = true
+    const port = 44000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    const printed: string[] = [], said: string[] = []
+    const log = console.log, error = console.error
+    console.log = (text: string) => printed.push(String(text)); console.error = (text: string) => said.push(String(text))
+    try {
+      await svc.consoles.recent('b', undefined, { lines: 0 })
+      clock += 10_000
+      backend.say('before sleep\n')
+      const slept = clock
+      clock += 30_000
+      backend.say('after wake\n')
+      const { main } = await import('../bare/boardlab.ts')
+      // A range by the host's time: the same clock the board's own stood still on during the sleep.
+      await main(['log', 'b', '--since', String(slept), '--until', String(slept + 1000), '--state-dir', dir, '--as', 'user:alice'])
+      expect(printed).toEqual(['before sleep'])
+      printed.length = 0
+      clock += 1_000
+      await main(['log', 'b', '--timestamps', '--lines', '2', '--state-dir', dir, '--as', 'user:alice'])
+      expect(printed).toHaveLength(2)
+      expect(printed[0].slice(0, 23)).toMatch(/^\d{4}-\d\d-\d\d \d\d:00:10\.000$/)
+      expect(printed[0]).toMatch(/  before sleep$/)
+      expect(printed[1]).toMatch(/  after wake$/)
+      printed.length = 0
+      await expect(main(['log', 'b', '--since', 'yesterday', '--state-dir', dir, '--as', 'user:alice'])).rejects.toThrow(/YYYY-MM-DD/)
+    } finally { console.log = log; console.error = error; await running.close() }
+  })
+
+  it('serves the console\'s lines as /api/log gives them, each with its time, and a range by that time', async () => {
+    let clock = Date.UTC(2026, 11, 9, 12, 0, 0)
+    const { svc, backend } = lab(() => clock)
+    backend.working = true
+    const port = 44000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'log.sock'), uiDir: null })
+    try {
+      const read = async (path: string) => JSON.parse(await (await fetch(`http://127.0.0.1:${port}${path}`)).text()) as { lines: string[], times: Array<number | null>, base: number, total: number }
+      // The console opens with the watch: its backlog is timed now, and each line after it as it arrives.
+      const first = await read('/api/log?board=b&lines=0')
+      expect(first.lines).toEqual(['boot'])
+      expect(first.times[0]).toBe(clock)
+      clock += 10_000
+      backend.say('early\n')
+      const earlyAt = clock
+      clock += 50_000
+      backend.say('late\n')
+      const all = await read('/api/log?board=b&lines=0')
+      expect(all.lines).toEqual(['boot', 'early', 'late'])
+      // A range by the host's time: the moments are given as milliseconds, or as a person writes them.
+      const from = earlyAt, to = earlyAt + 1_000
+      expect((await read(`/api/log?board=b&lines=0&since=${from}&until=${to}`)).lines).toEqual(['early'])
+      // The newest few, as `boardlab log` asks for them.
+      expect((await read('/api/log?board=b&lines=2')).lines).toEqual(['early', 'late'])
+      // A moment as a person writes it is this machine's own zone; one that is not a moment at all is refused.
+      expect((await fetch(`http://127.0.0.1:${port}/api/log?board=b&since=yesterday`)).status).toBe(400)
+    } finally { await running.close() }
+  })
+
+  it('hands the event stream each line with its time when it is asked for, and the output\'s own time', async () => {
+    let clock = Date.UTC(2026, 11, 9, 12, 0, 0)
+    const { svc, backend } = lab(() => clock)
+    backend.working = true
+    const port = 44000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'time.sock'), uiDir: null })
+    try {
+      const live = await fetch(`http://127.0.0.1:${port}/api/console?board=b&raw=1&times=1`, { headers: { Accept: 'text/event-stream' } })
+      const reader = live.body!.getReader()
+      let text = ''
+      while (!text.includes('event: place')) text += new TextDecoder().decode((await reader.read()).value)
+      expect(text).toContain(`event: hello\ndata: ${JSON.stringify({ boot: svc.kernel.boot, stamp: null, times: true })}`)
+      expect(text).toContain(`event: history\ndata: ${JSON.stringify([{ line: 'boot', at: clock }])}`)
+      clock += 3_000
+      backend.say('later\n')
+      while (!text.includes('event: output')) text += new TextDecoder().decode((await reader.read()).value)
+      expect(text).toContain(`event: output\ndata: ${JSON.stringify({ text: 'later\n', at: clock })}`)
+      await reader.cancel()
+    } finally { await running.close() }
   })
 })

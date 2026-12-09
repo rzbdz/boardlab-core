@@ -3,7 +3,7 @@
  * which keeps recent output for late arrivals and closes a while after the last viewer leaves. Typing goes through one
  * session per board, chip and lock, kept open while typing goes on, so keystrokes are not each a new connection.
  */
-import type { SendResult } from '../shared/types.ts'
+import type { ConsoleTail, SendResult } from '../shared/types.ts'
 import type { LogQuery, LogRange } from './backend.ts'
 import type { ConsolePlace, ConsoleSession, ConsoleView } from './console.ts'
 import { BoardError } from './errors.ts'
@@ -18,7 +18,7 @@ export interface ConsoleTiming {
   watchIdleMs: number
   /** A console nobody typed into for this long gives its session back. */
   typingIdleMs: number
-  /** How much recent output a watched console keeps for viewers who arrive later. */
+  /** How much recent output a watched console keeps for viewers who arrive later, and for reading back as a log. */
   watchLines: number
   /** How many of its bytes it keeps, so a page that drops and reconnects is handed exactly what it missed. */
   watchBytes: number
@@ -30,7 +30,7 @@ export interface ConsoleTiming {
   openRetryMs: number
   openRetryMaxMs: number
 }
-export const CONSOLE_TIMING: ConsoleTiming = { watchIdleMs: 30_000, typingIdleMs: 60_000, watchLines: 2_000, watchBytes: 8 * 1024 * 1024, openRetryMs: 1_000, openRetryMaxMs: 30_000 }
+export const CONSOLE_TIMING: ConsoleTiming = { watchIdleMs: 30_000, typingIdleMs: 60_000, watchLines: 10_000, watchBytes: 8 * 1024 * 1024, openRetryMs: 1_000, openRetryMaxMs: 30_000 }
 /** A backend session that ends sooner than this after it opened counts as a failed open. */
 const SHORT_LIVED_MS = 5_000
 
@@ -47,6 +47,8 @@ interface Watch {
   /** This watch's own name in its lines' positions: a position from a watch gone since names no line here. */
   epoch: string
   partial: string
+  /** When the line being written now was read: a console's lines arrive between the board's, not on its clock. */
+  lastLineAt: number | undefined
   outputs: Set<(data: Buffer) => void>
   closes: Set<(reason: string) => void>
   viewers: number
@@ -104,12 +106,16 @@ export class Consoles {
       if (failure && now < failure.until) throw new BoardError(failure.code, failure.error)
       const route = this.lab.backends.route(board, chip.die)
       const opening = route.backend.serial.open(route.config, route.target, { history: true })
-      const created: Watch = { key, session: opening, lines: new LineRing(this.timing.watchLines), bytes: new ByteRing(this.timing.watchBytes), epoch: (++this.epochs).toString(36), partial: '', outputs: new Set(), closes: new Set(), viewers: 0, idle: null, lastSeen: now }
+      const created: Watch = { key, session: opening, lines: new LineRing(this.timing.watchLines), bytes: new ByteRing(this.timing.watchBytes), epoch: (++this.epochs).toString(36), partial: '', lastLineAt: undefined, outputs: new Set(), closes: new Set(), viewers: 0, idle: null, lastSeen: now }
       watch = created
       this.watches.set(key, created)
       opening.then(session => {
         const opened = this.lab.kernel.now()
-        created.lines = new LineRing(this.timing.watchLines, session.history)
+        created.lines = new LineRing(this.timing.watchLines)
+        // The backlog's lines are timed where the backend knows when it read them (a log it keeps read back); the rest
+        // are taken in now, with the lines that follow: the host's clock is the console's own, not the board's.
+        const known = session.historyAt
+        session.history.forEach((line, at) => created.lines.push(line, known?.[at] ?? opened))
         // The history is the watch's output too, from its first byte: a page resuming from before the watch existed
         // gets it back, and live output starts on a line of its own after it.
         if (session.history.length) created.bytes.push(`${session.history.join('\n')}\n`)
@@ -118,7 +124,9 @@ export class Consoles {
           const text = created.partial + data.toString('utf8')
           const parts = text.split('\n')
           created.partial = parts.pop() ?? ''
-          for (const line of parts) created.lines.push(line.replace(/\r$/, ''))
+          const at = this.lab.kernel.now()
+          for (const line of parts) created.lines.push(line.replace(/\r$/, ''), at)
+          if (created.partial) created.lastLineAt = at
           created.outputs.forEach(fn => fn(data))
         })
         session.onClose(reason => {
@@ -155,7 +163,7 @@ export class Consoles {
        * older than the watch holds is not guessed at: the answer starts at the oldest byte the watch has, and `lost`
        * counts about how many lines could not be filled in (the bytes gone by over an average line's width).
        */
-      from(place: ConsolePlace | null): { lines: string[], place: ConsolePlace, lost: number | null } {
+      from(place: ConsolePlace | null): { lines: string[], times: Array<number | null>, place: ConsolePlace, lost: number | null } {
         const base = shared.bytes.base
         const from = place && place.epoch === shared.epoch ? Math.max(place.at, base) : base
         let lost: number | null = null
@@ -166,7 +174,10 @@ export class Consoles {
         const bytes = shared.bytes.slice(from).toString('utf8')
         const lines = bytes ? bytes.split('\n') : []
         if (lines.at(-1) === '') lines.pop()
-        return { lines, place: { epoch: shared.epoch, at: shared.bytes.end }, lost }
+        // The watch's lines as it holds them, the still-unfinished one last: a suffix of these is what goes out, so the
+        // times are read off the same tail (a line cut by the place still maps to the line it belongs to).
+        const tail = [...shared.lines.sliceAt(), ...(shared.partial ? [shared.lastLineAt ?? null] : [])]
+        return { lines, times: tail.slice(Math.max(0, tail.length - lines.length)), place: { epoch: shared.epoch, at: shared.bytes.end }, lost }
       },
       send: () => { throw new BoardError('invalid', '看串口的连接不能输入；输入要拿锁走 /api/console/input') },
       onOutput: fn => { outputs.add(fn); return () => outputs.delete(fn) },
@@ -241,7 +252,9 @@ export class Consoles {
       }
       catch (error) { throw error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message) }
     }
-    // No log of its own: the console's buffer, numbered from the first line this watch saw.
+    // No log of its own: the console's buffer, numbered from the first line this watch saw. Each line knows when the
+    // console read it (the host's clock, which keeps going while the board's own stands still), and so does the last
+    // line still being written.
     const session = await this.open(board, die)
     const watch = this.watches.get(`${board}\0${chip.die}`)!
     // Read in place: a line is taken (and its colours stripped) only when the answer needs it.
@@ -251,6 +264,33 @@ export class Consoles {
     const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp)
     session.close()
     return { ...(bounds ? inRange(read) : read), source: 'buffer' }
+  }
+
+  /**
+   * The console's latest lines, as `/api/log` answers: the newest `lines` of what the watch holds, optionally only those
+   * the console read from `since` to `until` (milliseconds since the epoch, either may be absent). Each line carries the
+   * host's time for it: a line with none (one that arrived before this watch, from a backend that keeps no times) is
+   * `null`.
+   */
+  async recent(board: string, die: string | undefined, options: { lines: number, since?: number, until?: number }): Promise<ConsoleTail> {
+    const session = await this.open(board, die)
+    const watch = this.watches.get(`${board}\0${(this.lab.boards.chip(board, die)).die}`)!
+    session.close()
+    const held = watch.lines
+    const inside = (at: number | null) => (options.since === undefined || (at !== null && at >= options.since)) && (options.until === undefined || (at !== null && at <= options.until))
+    const complete: Array<{ number: number, line: string, at: number | null }> = []
+    for (let index = 0; index < held.length; index++) {
+      const number = held.base + index, at = held.at(number) ?? null
+      if (inside(at)) complete.push({ number, line: held.get(number)!, at })
+    }
+    // The line still being written is the newest one and has the watch's next number; a partial line is not in the ring.
+    if (watch.partial) {
+      const at = watch.lastLineAt ?? null
+      if (inside(at)) complete.push({ number: held.end, line: watch.partial, at })
+    }
+    const kept = options.lines > 0 ? complete.slice(-options.lines) : complete
+    const entries = kept.map(item => ({ line: stripAnsi(item.line), at: item.at }))
+    return { lines: entries.map(item => item.line), times: entries.map(item => item.at), entries, base: kept[0]?.number ?? held.base, total: complete.length }
   }
 
   /** The lines that open a boot on this chip's console: the core's, and those its backend adds. */
@@ -263,10 +303,10 @@ export class Consoles {
     return bootMarks(BOOT_MARKS, own.filter(mark => !badMark(mark)))
   }
 
+  /** The newest lines the console holds (`GET /api/log`'s older form), without their times. */
   async log(board: string, die?: string, lines = 200): Promise<string[]> {
-    const session = await this.open(board, die)
-    session.close()
-    return session.history.slice(-lines)
+    const tail = await this.recent(board, die, { lines })
+    return tail.lines
   }
 
   /**
@@ -376,6 +416,26 @@ export class Consoles {
 }
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]/
+/** A moment as a person writes one: a whole date and time, or a date alone (its whole day, on the side named). */
+const DATED_BOUND = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d))?)?$/
+/**
+ * The moment `value` names, in milliseconds since the epoch, in this machine's own time zone: `2026-12-09 03:09:57`, or
+ * `2026-12-09` for a whole day (`low` its first moment, `high` its last). What is not a moment is refused, never guessed.
+ */
+export function parseTime(value: string, what: string, edge: 'low' | 'high' = 'low'): number {
+  const match = DATED_BOUND.exec(value.trim())
+  if (!match) throw new BoardError('invalid', `${what} 要写成 YYYY-MM-DD HH:MM:SS 或 YYYY-MM-DD：${value}`)
+  const [year, month, day, hour = '0', minute = '0', second = '0'] = match.slice(1)
+  const parts = [Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)] as const
+  const at = new Date(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
+  // A date that rolled over (`2026-02-31` becoming March) is a typo, not a moment.
+  if (at.getFullYear() !== parts[0] || at.getMonth() !== parts[1] || at.getDate() !== parts[2] || at.getHours() !== parts[3] || at.getMinutes() !== parts[4] || at.getSeconds() !== parts[5]) {
+    throw new BoardError('invalid', `${what} 不是真实的时间：${value}`)
+  }
+  // A date with no time is the whole day: from its first moment (low) to its last (high).
+  const wholeDay = match[4] === undefined
+  return at.getTime() + (wholeDay && edge === 'high' ? 86_399_999 : 0)
+}
 /** A backend's own stamp pattern, when it is one core can use: a first group of the time, no lookbehind or capture tricks. */
 function stampPattern(source: string): RegExp | null {
   if (!source || source.length > 400 || /\(\?<|\(\?P/.test(source)) return null
