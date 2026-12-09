@@ -73,6 +73,26 @@ describe('runs', () => {
     await expect(call(svc, 'GET', '/api/run', 'claude:s1', {}, 'id=nothing-like-it')).rejects.toThrow(/没有这次运行/)
   })
 
+  it('leaves the id a request chose to the run it asked for, though the lock it takes is a run of its own', async () => {
+    const { fake } = backend()
+    const svc = lab(fake)
+    // A lock that must have the lab's own lease is itself a run (`拿锁中`), taken from inside the request, before the
+    // run the request is for (a board tool's). It must not take the id the client chose: that id belongs to the run
+    // the client follows if its connection drops, and following the lock's finished run instead is a lost result.
+    svc.locks.addFollower({ binding: true, async follow() { return null } })
+    const out = await withRunId('client-run-0004', async () => {
+      await svc.locks.lock('b1', 'claude:s1', '工具')
+      let runId: string | null = null
+      await svc.kernel.doing(['b1'], 'flash', '刷机中', 'claude:s1', async (_line, _signal, context) => { runId = context.id; return 'done' })
+      return runId
+    })
+    // The run the request was for took the client's id; the lock's own run got one of boardd's.
+    expect(out).toBe('client-run-0004')
+    expect(svc.kernel.runs.get('client-run-0004')).toMatchObject({ kind: 'flash', status: 'succeeded' })
+    // The board's own record of the lock agreement is a run of its own, and it is not the client's id.
+    expect(svc.kernel.runs.get('client-run-0004')).toMatchObject({ kind: 'flash' })
+  })
+
   it('refuses an id already used, makes its own for an invalid one, and records a failure', async () => {
     const { fake, flashes } = backend()
     const svc = lab(fake)

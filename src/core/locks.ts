@@ -263,7 +263,7 @@ export class Locks {
         // Until the lab agrees the board shows as being locked, and nothing that needs the lab's lease starts.
         const agree = () => Promise.all(this.followers.map((follower, index) => follower.binding ? this.follow(index, target) : null))
         const refusals = this.followers.some(follower => follower.binding) && !this.k.occupied(target)
-          ? await this.k.doing([target], 'lock', '拿锁中', holder, agree, { lease: result.lease.id }) : await agree()
+          ? await this.k.doing([target], 'lock', '拿锁中', holder, agree, { lease: result.lease.id, inner: true }) : await agree()
         const refused = refusals.find(Boolean)
         if (refused && this.held(target)?.id === result.lease.id) {
           this.end(result.lease, 'released', `实验室拒绝：${refused}`)

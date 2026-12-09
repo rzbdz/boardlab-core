@@ -101,9 +101,12 @@ export class Kernel {
    * CancelledError, and its boards stay busy until the run returns, so the backend ends what it was doing first and the
    * board's state is known. A run that fails after a cancel fails with that CancelledError; one that finished anyway
    * (its backend was already past the last step) returns what it did.
+   *
+   * `inner` is a run a request starts on its way to the run it asked for (a lock the run itself takes): it may not take
+   * the id that request chose (`x-boards-run`), which belongs to the run the client will follow if its connection drops.
    */
   async doing<T>(boards: string[], kind: string, label: string, by: string, run: (line: (text: string) => void, signal: AbortSignal, context: RunContext) => Promise<T>,
-    options: { lease?: string | null, cancellable?: boolean, resume?: { id: string, since: string } } = {}): Promise<T> {
+    options: { lease?: string | null, cancellable?: boolean, inner?: boolean, resume?: { id: string, since: string } } = {}): Promise<T> {
     const taken = boards.find(board => this.occupied(board))
     if (taken) {
       const now = this.occupied(taken)!
@@ -111,7 +114,7 @@ export class Kernel {
     }
     // The run's id: the one its client chose for the request (`x-boards-run`, once per request), else a new one. An id
     // already used is refused, never joined to the run that had it.
-    const asked = options.resume ? null : requestedRun.getStore()
+    const asked = options.resume || options.inner ? null : requestedRun.getStore()
     const id = options.resume?.id ?? asked?.id ?? randomUUID()
     if (asked) asked.id = null
     const entry: Busy = { id, kind, label, by, since: options.resume?.since ?? this.iso(), line: null, cancellable: options.cancellable ?? false }
