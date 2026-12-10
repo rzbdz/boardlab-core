@@ -2657,6 +2657,54 @@ describe('boardd API', () => {
     } finally { await running.close() }
   })
 
+  it('serves a page\'s files for the browser to keep, versioned by their content, and compressed where they are text', async () => {
+    // A page's bundle is fetched on every load when boardd says `no-store`: 700 KB of script every time the page opens,
+    // which is what a picture beside the rest of the drawing waits behind. The frontends' build hashes its scripts into
+    // their URLs, so those may be kept for good; the page and its pictures have stable names and are revalidated.
+    const ui = join(dir, 'ui')
+    mkdirSync(ui, { recursive: true })
+    const script = `console.log(${JSON.stringify('x'.repeat(4000))})`
+    writeFileSync(join(ui, 'main.js'), script)
+    writeFileSync(join(ui, 'index.html'), '<title>p</title>')
+    const blob = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3])
+    writeFileSync(join(ui, 'a.png'), blob)
+    const port = 39000 + Math.floor(Math.random() * 400)
+    const svc = service()
+    const running = await serve(svc, { port, socketPath: join(dir, 'cache.sock'), uiDir: ui })
+    const get = (path: string, headers: Record<string, string> = {}) => new Promise<{ status: number, headers: Record<string, string>, body: Buffer }>(resolve => {
+      request({ host: '127.0.0.1', port, path, headers }, res => {
+        const parts: Buffer[] = []
+        res.on('data', (chunk: Buffer) => parts.push(chunk))
+        res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers as Record<string, string>, body: Buffer.concat(parts) }))
+      }).end()
+    })
+    try {
+      // The bundle at its hashed URL: immutable, compressed to a browser that asks, and the same bytes back.
+      const kept = await get('/main.js?v=0123abcd', { 'accept-encoding': 'gzip' })
+      expect(kept.status).toBe(200)
+      expect(kept.headers['cache-control']).toContain('immutable')
+      expect(kept.headers['content-encoding']).toBe('gzip')
+      expect(kept.headers.etag).toMatch(/^"[0-9a-f]{20}"$/)
+      expect(kept.body.length).toBeLessThan(script.length / 3)
+      // Asked again while still holding it: a 304, with no body.
+      const again = await get('/main.js?v=0123abcd', { 'accept-encoding': 'gzip', 'if-none-match': kept.headers.etag! })
+      expect(again.status).toBe(304)
+      expect(again.body.length).toBe(0)
+      // The page itself has a stable name: it is revalidated, not kept. A picture is offered as it is (it is compressed already).
+      const page = await get('/', { 'accept-encoding': 'gzip' })
+      expect(page.headers['cache-control']).toBe('no-cache')
+      expect(page.headers['content-encoding']).toBe('gzip')
+      const picture = await get('/a.png', { 'accept-encoding': 'gzip' })
+      expect(picture.headers['content-encoding']).toBeUndefined()
+      expect(picture.headers['content-type']).toBe('image/png')
+      expect(picture.body.equals(blob)).toBe(true)
+      // A browser that does not take gzip gets the file's own bytes.
+      const plain = await get('/main.js?v=0123abcd')
+      expect(plain.headers['content-encoding']).toBeUndefined()
+      expect(plain.body.toString()).toBe(script)
+    } finally { await running.close() }
+  })
+
   it('keeps an event stream alive with a frame a page can see, and asks for a quick retry when it is cut', async () => {
     // A browser passes nothing to the page that the stream did not send: a `: ping` comment keeps a proxy's connection
     // open, but a page behind that proxy cannot tell a live stream from one it only believes is alive. The keepalive is

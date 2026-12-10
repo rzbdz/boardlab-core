@@ -5,6 +5,8 @@
  */
 import { spawn } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { chmodSync, createReadStream, existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import { userInfo } from 'node:os'
@@ -19,7 +21,7 @@ import { HOLDER } from '../core/text.ts'
 import { API_VERSION } from '../shared/types.ts'
 
 const STATUS: Record<BoardError['code'], number> = { 'not-found': 404, invalid: 400, locked: 423, forbidden: 403, conflict: 409, hardware: 502, cancelled: 409 }
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' }
 const HOLDER_HEADER = 'x-boards-holder'
 const USER_HEADER = 'x-boards-user'
 const AGENT = HOLDER
@@ -326,38 +328,82 @@ export function readFrontends(uiDir: string | null): Frontends | null {
 
 const FRONTEND_SETTING = 'ui.frontend'
 
-function serveStatic(uiDir: string, pathname: string, response: ServerResponse, roots: Record<string, string> = {}) {
+function serveStatic(uiDir: string, pathname: string, request: IncomingMessage, response: ServerResponse, roots: Record<string, string> = {}) {
   // A module from a market brings its page part as a file of its own (`/module-ui/<module>/<file>`): served from the
   // market's copy, and only from a directory that module's manifest named, so no other file there is reachable.
   const at = /^\/module-ui\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})\/(.+)$/.exec(pathname)
   if (at) {
     // Own property only: `roots['constructor']` is Object's, and joining it would throw in the request listener.
     if (!Object.hasOwn(roots, at[1]!)) return send(response, 404, { error: 'not found' })
-    return serveInside(roots[at[1]!]!, at[2]!, response)
+    return serveInside(roots[at[1]!]!, at[2]!, request, response)
   }
   const file = pathname === '/' ? 'index.html' : pathname.slice(1)
   if (file.includes('..')) return send(response, 404, { error: 'not found' })
-  return serveFile(join(uiDir, file), response)
+  return serveFile(join(uiDir, file), response, undefined, request)
 }
 
 /**
  * Serve `name` from inside `root`, and nothing else: the real file (a symlink resolved) must still be under `root`, and
  * a market's `.git` is never served — its config holds the URL and token `boardlab market add` cloned with.
  */
-function serveInside(root: string, name: string, response: ServerResponse) {
+function serveInside(root: string, name: string, request: IncomingMessage, response: ServerResponse) {
   if (name.includes('..')) return send(response, 404, { error: 'not found' })
   let real: string, base: string
   try { real = realpathSync(join(root, name)); base = realpathSync(root) } catch { return send(response, 404, { error: 'not found' }) }
   if (real !== base && !real.startsWith(base.endsWith(sep) ? base : base + sep)) return send(response, 404, { error: 'not found' })
   if (real.split(sep).includes('.git')) return send(response, 404, { error: 'not found' })
-  return serveFile(real, response)
+  return serveFile(real, response, undefined, request)
 }
 
-function serveFile(path: string, response: ServerResponse, type?: string) {
-  if (!path || !existsSync(path) || !statSync(path).isFile()) return send(response, 404, { error: 'not found' })
-  response.writeHead(200, { 'Content-Type': type ?? MIME[extname(path)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' })
-  response.end(readFileSync(path))
+/**
+ * What a static file says about its own life, versioned by its content. A page's scripts were always fetched afresh
+ * (`no-store`), so every load re-read the whole 700 KB bundle from boardd over the page's network — and the page's
+ * pictures, for which the browser waits beside the rest of the drawing, re-read with them. A file whose URL the page
+ * hashes (`main.js?v=<hash>`, as the frontends' build writes it) may be kept for good: its URL changes exactly when the
+ * file does, so boardd's update never serves a page a stale script. Everything else (the page itself, a picture with a
+ * stable name) is checked with the browser on each load — `no-cache` revalidates, an unchanged file answers 304 with no
+ * bytes — and an update, which replaces the file's bytes and so its ETag, reaches the page at once.
+ */
+const ETAG_OF = new Map<string, { size: number, mtimeMs: number, etag: string }>()
+function etagOf(path: string): { etag: string, size: number } | null {
+  let stat
+  try { stat = statSync(path) } catch { return null }
+  if (!stat.isFile()) return null
+  const had = ETAG_OF.get(path)
+  if (had && had.size === stat.size && had.mtimeMs === stat.mtimeMs) return { etag: had.etag, size: stat.size }
+  const etag = `"${createHash('sha1').update(readFileSync(path)).digest('hex').slice(0, 20)}"`
+  ETAG_OF.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, etag })
+  return { etag, size: stat.size }
 }
+
+/**
+ * Serve a static file. `versioned` is whether the request's query names the file's content (a frontend's build hashes
+ * `main.js`, `styles.css` and `xterm.css` into their URLs): then the file is immutable and the browser keeps it; otherwise
+ * the browser revalidates, and an unchanged file is a 304 with no body. A request that already holds the file (`If-None-Match`)
+ * is a 304 either way.
+ */
+function serveFile(path: string, response: ServerResponse, type?: string, request?: IncomingMessage) {
+  if (!path || !existsSync(path)) return send(response, 404, { error: 'not found' })
+  const meta = etagOf(path)
+  if (!meta) return send(response, 404, { error: 'not found' })
+  const versioned = /(?:^|&)v=[0-9a-f]{6,40}(?:&|$)/.test(new URL(request?.url ?? '/', 'http://boardd').search.slice(1))
+  const cache = versioned ? 'public, max-age=31536000, immutable' : 'no-cache'
+  const contentType = type ?? MIME[extname(path)] ?? 'application/octet-stream'
+  const headers: Record<string, string> = { 'Content-Type': contentType, 'Cache-Control': cache, ETag: meta.etag }
+  if (request?.headers['if-none-match'] === meta.etag) { response.writeHead(304, headers); response.end(); return }
+  // The page's own text (its bundle, styles, the page itself) is served compressed to a browser that takes it: the
+  // bundle is 700 KB of text, and a line of boardd's network is not a LAN. A picture is already compressed, so it goes
+  // as it is. The encoder is asked for once a request needs it; an Accept-Encoding that names nothing boardd writes
+  // (or names `identity`) gets the file's own bytes.
+  const body = readFileSync(path)
+  const gzipped = COMPRESSIBLE.test(extname(path)) && /\bgzip\b/.test(String(request?.headers['accept-encoding'] ?? '')) ? gzipSync(body) : null
+  if (gzipped) { headers['Content-Encoding'] = 'gzip'; headers.Vary = 'Accept-Encoding' }
+  response.writeHead(200, headers)
+  response.end(gzipped ?? body)
+}
+/** The files worth compressing: text a line of boardd's network actually carries many of (a bundle, a stylesheet, a page,
+ *  a source map, a market's page script). A picture or a font is compressed already. */
+const COMPRESSIBLE = /^\.(?:js|mjs|css|html|map|json|svg|txt|md)$/
 
 /** The page always listens on loopback; extra hosts (such as a Tailscale address) are opt-in. */
 export async function serve(lab: BoardLab, options: ServeOptions): Promise<Serving> {
@@ -413,7 +459,7 @@ export async function serve(lab: BoardLab, options: ServeOptions): Promise<Servi
     if (pathname === '/api' || pathname.startsWith('/api/')) return void api(request, response, { holder, local: false })
     if (!options.uiDir) return send(response, 404, { error: '这个 boardd 不带网页（只有 /api）' })
     const frontends = readFrontends(options.uiDir)
-    serveStatic(frontends ? join(options.uiDir, current(frontends)) : options.uiDir, pathname, response, uiRootsOf(lab.moduleMarkets, lab.plugins().map(plugin => plugin.id)))
+    serveStatic(frontends ? join(options.uiDir, current(frontends)) : options.uiDir, pathname, request, response, uiRootsOf(lab.moduleMarkets, lab.plugins().map(plugin => plugin.id)))
   })
   const unix = createServer(guard((request: IncomingMessage, response: ServerResponse) => {
     const pathname = new URL(request.url ?? '/', 'http://boardd').pathname
