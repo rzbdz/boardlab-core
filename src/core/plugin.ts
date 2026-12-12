@@ -124,7 +124,7 @@ export interface Registry {
   state(part: (you: string) => Record<string, unknown>): Dispose
   history(part: (limit: number) => Record<string, unknown>): Dispose
   service(service: () => Dispose | void): Dispose
-  backend(id: string, backend: unknown, options?: { configurable?: boolean, isDefault?: boolean, kind?: string }): Dispose
+  backend(id: string, backend: unknown, options?: { configurable?: boolean, isDefault?: boolean, kind?: string, owner?: string | null }): Dispose
   labKind(kind: unknown): Dispose
   event(event: string, listener: (payload: unknown) => void): Dispose
 }

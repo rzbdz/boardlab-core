@@ -213,6 +213,11 @@ export interface LabSettings {
   kind: string
   /** The kind it was added as at runtime (it can be removed); null for one boardd's configuration names. */
   addedAs: string | null
+  /**
+   * The module that brought this lab (its id), or null for one boardd's own code registered: the page groups a
+   * module's labs under that module's own settings section, instead of giving each lab a section of its own.
+   */
+  module: string | null
   /** What is being done to the lab itself right now (its module installing it, say): `Kernel.doing` on `lab:<id>`. */
   busy: Busy | null
   /** What using the lab involves, from its driver. */

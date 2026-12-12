@@ -216,20 +216,20 @@ describe('holders', () => {
 describe('lab kinds', () => {
   it('adds labs of a kind a module offers at runtime, keeps them across restarts, and removes them while none of their boards is held', async () => {
     const made: string[] = []
-    const kindModule: Module = { id: 'kinds', title: 'kinds', setup: lab => lab.backends.offer({ kind: 'fake', title: '假实验室', about: '测试用', create: id => { made.push(id); return new FakeLab() } }) }
+    const kindModule: Module = { id: 'kinds', title: 'kinds', setup: lab => lab.backends.offer({ kind: 'fake', title: '假实验室', about: '测试用', create: (id: string) => { made.push(id); return new FakeLab() } }) }
     const file = join(dir, 'kinds.sqlite')
     const first = new BoardLab({ db: openDatabase(file), modules: [kindModule] })
-    expect(first.backends.kindsOffered()).toEqual([{ kind: 'fake', title: '假实验室', about: '测试用' }])
+    expect(first.backends.kindsOffered()).toEqual([{ kind: 'fake', title: '假实验室', about: '测试用', module: 'kinds' }])
     expect(() => first.backends.add('user:alice', 'lab 1', 'fake')).toThrow(/实验室名/)
     expect(() => first.backends.add('user:alice', 'lab1', 'nope')).toThrow(/没有这种实验室/)
-    expect(first.backends.add('user:alice', 'lab1', 'fake')).toMatchObject({ id: 'lab1', kind: '测试实验室', addedAs: 'fake', enabled: false })
+    expect(first.backends.add('user:alice', 'lab1', 'fake')).toMatchObject({ id: 'lab1', kind: '测试实验室', addedAs: 'fake', module: 'kinds', enabled: false })
     expect(() => first.backends.add('user:alice', 'lab1', 'fake')).toThrow(/已经有/)
     await first.backends.configure('user:alice', 'lab1', { enabled: true, url: 'bspd+http://127.0.0.1:8765', username: 'admin', password: 'lab-password', devices: '' })
     await first.backends.sync('lab1')
     // Made again from what was kept, when boardd starts over.
     const again = new BoardLab({ db: openDatabase(file), modules: [kindModule] })
     expect(made).toEqual(['lab1', 'lab1'])
-    expect(again.backends.labSettings()).toMatchObject([{ id: 'lab1', addedAs: 'fake', enabled: true, url: 'bspd+http://127.0.0.1:8765' }])
+    expect(again.backends.labSettings()).toMatchObject([{ id: 'lab1', addedAs: 'fake', module: 'kinds', enabled: true, url: 'bspd+http://127.0.0.1:8765' }])
     const { token } = await again.locks.lock('lab1-sub0-0', 'user:bob', '调试')
     await expect(again.backends.removeLab('user:alice', 'lab1')).rejects.toThrow(/正被 user:bob 使用/)
     again.locks.unlock('lab1-sub0-0', { holder: 'user:bob', token })
@@ -248,7 +248,7 @@ describe('lab kinds', () => {
     // A module's id is part of what a stored lab names. A rename must not strand the lab: the catalog entry says what
     // it was called, and the stored kind moves before any kind is offered, once.
     const made: string[] = []
-    const kind = (id: string): Module => ({ id, title: id, setup: lab => lab.backends.offer({ kind: id, title: '假实验室', about: '测试用', create: name => { made.push(name); return new FakeLab() } }) })
+    const kind = (id: string): Module => ({ id, title: id, setup: lab => lab.backends.offer({ kind: id, title: '假实验室', about: '测试用', create: (name: string) => { made.push(name); return new FakeLab() } }) })
     const file = join(dir, 'renamed-kind.sqlite')
     const first = new BoardLab({ db: openDatabase(file), modules: [kind('old-name')] })
     first.backends.add('user:alice', 'lab1', 'old-name')
@@ -269,7 +269,7 @@ describe('lab kinds', () => {
 describe('remote labs', () => {
   it('lists a lab\'s boards in its device range once enabled, and never reports the password', async () => {
     const { svc, lab } = labService()
-    expect(svc.backends.labSettings()).toMatchObject([{ id: 'lab1', kind: '测试实验室', enabled: false, hasPassword: false }])
+    expect(svc.backends.labSettings()).toMatchObject([{ id: 'lab1', kind: '测试实验室', module: 'test-labs', enabled: false, hasPassword: false }])
     await expect(enable(svc, { password: null })).rejects.toThrow(/先填密码/)
     const settings = await enable(svc)
     expect(settings).toMatchObject({ enabled: true, url: 'http://lab.test:8080/dashboard/modules', username: 'admin', hasPassword: true, jump: null, defaultJump: 'ubuntu@lab.test', devices: 'sub0-*', verifyOk: true, syncOk: true })

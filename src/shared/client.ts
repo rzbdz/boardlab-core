@@ -531,7 +531,7 @@ export class BoardsClient {
   }
   resolveProposals(ids: string[], decision: 'apply' | 'reject', names?: Record<string, string>) { return this.call<{ ok: true }>('POST', '/api/proposals', { ids, decision, names }) }
   /** After re-cabling: have the lab start `host` over (forget its boards, find them again). */
-  labKinds() { return this.call<Array<{ kind: string, title: string, about: string }>>('GET', '/api/labs/kinds') }
+  labKinds() { return this.call<Array<{ kind: string, title: string, about: string, module: string | null }>>('GET', '/api/labs/kinds') }
   addLab(id: string, kind: string) { return this.call<LabSettings>('POST', '/api/labs/add', { id, kind }) }
   removeLab(id: string) { return this.call<{ ok: true }>('POST', '/api/labs/remove', { id }) }
   rebuildLab(id: string, host: string, keepInUse = false, signal?: AbortSignal) { return this.call<{ message: string, proposals: number, registered?: string[] }>('POST', '/api/labs/rebuild', { id, host, confirmed: true, keepInUse }, signal) }

@@ -23,18 +23,13 @@ export interface Instance {
   configurable: boolean
   /** The kind it was added as, at runtime (see `offer`); null for one a module registered itself. */
   kind: string | null
+  /** The module that brought this backend (its id), or null for one boardd's own code registers: a page groups a module's labs under that module's section. */
+  owner: string | null
 }
 
-/** A kind of lab a module offers, so people add labs of it at runtime (on the page or with the CLI) instead of naming
- *  them in boardd's configuration. Setting one up is the module's own business, through its views and API; the core
- *  only keeps the list and makes each one's backend. */
-export interface LabKind {
-  kind: string
-  title: string
-  /** One line on what a lab of this kind is. */
-  about: string
-  create(id: string): Backend
-}
+/** Re-exported from `labkind.ts` for the callers that already name it here. */
+export type { LabKind } from './labkind.ts'
+import type { LabKind } from './labkind.ts'
 
 /** A lock target as its backend addresses it, with what reaching the backend takes. */
 export interface Route { id: string, backend: Backend, config: LabConfig, target: BoardTarget, isBoard: boolean }
@@ -70,10 +65,12 @@ export class Backends {
     lab.proposals.addOwner({ owns: proposal => typeof proposal.change.lab === 'string', resolve: (actor, proposals, decision, given) => this.resolve(actor, proposals, decision, given) })
   }
   // ---------- instances ----------
-  register(id: string, backend: Backend, options: { configurable?: boolean, isDefault?: boolean, kind?: string } = {}) {
+  register(id: string, backend: Backend, options: { configurable?: boolean, isDefault?: boolean, kind?: string, owner?: string | null } = {}) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(id)) throw new Error(`backend id ${id}`)
     if (this.instances.has(id)) throw new Error(`backend ${id} is registered twice`)
-    this.instances.set(id, { id, backend, configurable: options.configurable ?? true, kind: options.kind ?? null })
+    // A registration made inside a module's setup belongs to that module; the core's own has none.
+    const owner = options.owner !== undefined ? options.owner : this.lab.loader.settingId
+    this.instances.set(id, { id, backend, configurable: options.configurable ?? true, kind: options.kind ?? null, owner })
     if (options.isDefault) this.defaultId = id
     this.lab.track(() => this.unregister(id))
   }
@@ -100,12 +97,15 @@ export class Backends {
   /** A module offers a kind of lab; the labs of it added before are made again. */
   offer(kind: LabKind) {
     if (this.kinds.has(kind.kind)) throw new Error(`lab kind ${kind.kind} is offered twice`)
-    this.kinds.set(kind.kind, kind)
+    const module = kind.module !== undefined ? kind.module : this.lab.loader.settingId
+    this.kinds.set(kind.kind, { ...kind, module })
     this.lab.track(() => this.withdraw(kind.kind))
-    for (const added of this.added()) if (added.kind === kind.kind && !this.instances.has(added.id)) this.register(added.id, kind.create(added.id), { kind: kind.kind })
+    for (const added of this.added()) if (added.kind === kind.kind && !this.instances.has(added.id)) this.register(added.id, kind.create(added.id), { kind: kind.kind, owner: module })
   }
 
-  kindsOffered(): Array<{ kind: string, title: string, about: string }> { return [...this.kinds.values()].map(({ kind, title, about }) => ({ kind, title, about })) }
+  kindsOffered(): Array<{ kind: string, title: string, about: string, module: string | null }> {
+    return [...this.kinds.values()].map(({ kind, title, about, module }) => ({ kind, title, about, module: module ?? null }))
+  }
 
   private added(): Array<{ id: string, kind: string }> {
     try { return JSON.parse(this.lab.kernel.setting('labs.added') ?? '[]') } catch { return [] }
@@ -117,7 +117,7 @@ export class Backends {
     const offered = this.kinds.get(kind)
     if (!offered) throw new BoardError('invalid', `没有这种实验室：${kind}（有：${[...this.kinds.keys()].join('、') || '（无）'}）`)
     if (this.instances.has(id)) throw new BoardError('conflict', `已经有实验室 ${id}`)
-    this.register(id, offered.create(id), { kind })
+    this.register(id, offered.create(id), { kind, owner: offered.module ?? null })
     this.lab.kernel.setSetting('labs.added', JSON.stringify([...this.added(), { id, kind }]))
     this.lab.kernel.record(actor, null, 'lab-add', `${id}（${offered.title}）`, true, null, null, { title: '添加实验室' })
     this.lab.kernel.changed(null)
@@ -290,12 +290,12 @@ export class Backends {
 
   // ---------- settings ----------
   labSettings(): LabSettings[] {
-    return this.list().filter(instance => instance.configurable).map(({ id, backend, kind: addedAs }) => {
+    return this.list().filter(instance => instance.configurable).map(({ id, backend, kind: addedAs, owner }) => {
       const { get, flag } = this.settings(id)
       const url = get('url')
       const fields = backend.fields ?? {}
       return {
-        id, kind: backend.kind, addedAs, about: backend.about ?? '', fields, canDiscover: !!backend.discovery, canRebuild: !!backend.discovery?.rebuild, canRediscover: !!backend.discovery?.rebuild && !!backend.discovery.keepsInUse, canRemove: !!backend.inventory?.remove, canListPorts: !!backend.ports, canRelay: !!backend.channels,
+        id, kind: backend.kind, addedAs, module: owner, about: backend.about ?? '', fields, canDiscover: !!backend.discovery, canRebuild: !!backend.discovery?.rebuild, canRediscover: !!backend.discovery?.rebuild && !!backend.discovery.keepsInUse, canRemove: !!backend.inventory?.remove, canListPorts: !!backend.ports, canRelay: !!backend.channels,
         hosts: [...new Set(this.onLab(id).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(),
         discovery: this.discoveries.get(id) ?? null, busy: this.lab.kernel.occupied(`lab:${id}`) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
         jump: get('jump'), defaultJump: url && fields.jump ? backend.defaultJump?.(new URL(url)) ?? null : null, devices: get('devices'), values: readableValues(fields, this.settings(id)),
